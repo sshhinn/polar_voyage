@@ -32,3 +32,5 @@
 ## Что хранится в Git
 
 Unity-сцена, скрипты, `.meta`, зависимости и настройки редактора входят в историю. В настройках проекта выставлены **Asset Serialization → Force Text** и **Version Control → Visible Meta Files**. Unity создаёт `Library`, `Temp` и другие рабочие каталоги локально.
+
+[Отчёт по практике Git](docs/git-practice.md)

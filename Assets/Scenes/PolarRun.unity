@@ -57,10 +57,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 572d4927ce40700472986d819efc8e3c, type: 3}
   m_Name:
   m_EditorClassIdentifier:
-  cueColor: {r: 0.439, g: 0.871, b: 0.957, a: 1}
+  cueColor: {r: 1, g: 0.58, b: 0.18, a: 1}
   pilotCamera: {fileID: 202}
   emulatorPort: 6065
-  emulatorUpdatesPerSecond: 20
+  emulatorUpdatesPerSecond: 30
 --- !u!1 &200
 GameObject:
   m_ObjectHideFlags: 0

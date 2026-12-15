@@ -7,6 +7,7 @@ namespace PolarRun
         private const int SampleRate = 24000;
         private readonly AudioSource motor;
         private readonly AudioSource radio;
+        private readonly AudioSource contact;
         private readonly AudioClip launch;
         private readonly AudioClip cleared;
         private readonly AudioClip missed;
@@ -27,11 +28,13 @@ namespace PolarRun
             motor.Play();
             radio = owner.AddComponent<AudioSource>();
             radio.playOnAwake = false;
+            contact = owner.AddComponent<AudioSource>();
+            contact.playOnAwake = false;
             launch = MakeTones("Launch clearance", 0.13f, 330, 495, 660);
             cleared = MakeTones("Gate accepted", 0.10f, 580, 870);
             missed = MakeTones("Gate missed", 0.14f, 235, 165);
             warning = MakeTones("Airlock alert", 0.12f, 420, 420);
-            impact = MakeTones("Hull impact", 0.12f, 142, 91);
+            impact = MakeImpact();
             charge = MakeTones("Energy cell", 0.105f, 600, 805, 1020);
             shield = MakeTones("Shield", 0.08f, 440, 660);
             delivered = MakeTones("Sample received", 0.20f, 330, 415, 495, 660);
@@ -40,7 +43,7 @@ namespace PolarRun
 
         public void Update(FlightModel flight, bool muted)
         {
-            motor.mute = radio.mute = muted;
+            motor.mute = radio.mute = contact.mute = muted;
             bool flying = flight.Phase == FlightPhase.Flying;
             motor.volume = Mathf.MoveTowards(motor.volume, flying ? 0.28f : 0f, Time.unscaledDeltaTime * 1.8f);
             motor.pitch = 0.72f + flight.Speed / 35f;
@@ -49,12 +52,18 @@ namespace PolarRun
         public void Launch() => radio.PlayOneShot(launch, 0.48f);
         public void Gate(bool clearedGate) => radio.PlayOneShot(clearedGate ? cleared : missed, 0.45f);
         public void Warning() => radio.PlayOneShot(warning, 0.32f);
-        public void Encounter(FlightFeedback feedback)
+        public void Encounter(FlightFeedback feedback, float impactStrength, float impactSide)
         {
+            if (feedback == FlightFeedback.Impact)
+            {
+                contact.panStereo = impactSide * 0.68f;
+                contact.PlayOneShot(impact, 0.42f + impactStrength * 0.50f);
+                return;
+            }
+
             AudioClip clip = feedback switch
             {
-                FlightFeedback.Impact => impact,
-                FlightFeedback.CellCollected => charge,
+                FlightFeedback.CellCollected or FlightFeedback.Boost => charge,
                 FlightFeedback.ShieldActivated or FlightFeedback.ShieldBlocked => shield,
                 FlightFeedback.Ice => warning,
                 _ => null
@@ -68,9 +77,24 @@ namespace PolarRun
         public void Release()
         {
             motor.Stop();
+            contact.Stop();
             radio.Stop();
             foreach (AudioClip clip in new[] { motor.clip, launch, cleared, missed, warning, impact, charge, shield, delivered, failed })
                 Object.Destroy(clip);
+        }
+
+        private static AudioClip MakeImpact()
+        {
+            var samples = new float[(int)(SampleRate * 0.33f)];
+            var noise = new System.Random(1717);
+            for (int i = 0; i < samples.Length; i++)
+            {
+                float t = i / (float)SampleRate;
+                float bass = Mathf.Sin(2f * Mathf.PI * (66f * t - 35f * t * t)) * Mathf.Exp(-15f * t);
+                float rattle = ((float)noise.NextDouble() * 2f - 1f) * Mathf.Exp(-32f * t);
+                samples[i] = (bass * 0.79f + rattle * 0.19f) * Mathf.Min(1f, t * 850f);
+            }
+            return MakeClip("Столкновение с корпусом", samples);
         }
 
         private static AudioClip MakeMotor()

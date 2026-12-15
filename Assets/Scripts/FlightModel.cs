@@ -15,6 +15,7 @@ namespace PolarRun
         public const int MaxCharges = 2;
         public const float ShieldDuration = 3f;
         public const float MaxSpeed = 23f;
+        public const float BoostSpeed = 27f;
         private const float CruiseSpeed = 15f;
         private const float IceSlowdown = 2.2f;
         private const float IceTolerance = 1.2f;
@@ -25,6 +26,7 @@ namespace PolarRun
         private bool[] collected = new bool[FlightRoute.At(0).EncounterCount];
         private float iceTime;
         private float impactUntil;
+        private float boostUntil;
         private float shieldUntil;
         private float feedbackUntil;
         private FlightFeedback feedback;
@@ -34,8 +36,12 @@ namespace PolarRun
         public float Side { get; private set; }
         public float Speed { get; private set; }
         public float TimeLeft { get; private set; } = TimeLimit;
-        public float Pitch { get; private set; }
-        public float Roll { get; private set; }
+        public float Acceleration { get; private set; }
+        public float LateralSpeed { get; private set; }
+        public float ImpactStrength { get; private set; }
+        public float ImpactSide { get; private set; }
+        public int ImpactVersion { get; private set; }
+        public float BoostTime => Math.Max(0f, boostUntil - Elapsed);
         public int Lane { get; private set; }
         public int GatesCleared { get; private set; }
         public int NextGate { get; private set; }
@@ -101,8 +107,9 @@ namespace PolarRun
             Hull = MaxHull;
             Charges = 1;
             NextEncounter = CellsCollected = BlockedHits = 0;
-            impactUntil = shieldUntil = feedbackUntil = 0f;
-            Position = Side = Speed = Pitch = Roll = iceTime = 0f;
+            impactUntil = boostUntil = shieldUntil = feedbackUntil = 0f;
+            ImpactStrength = ImpactSide = 0f;
+            Position = Side = Speed = Acceleration = LateralSpeed = iceTime = 0f;
             Lane = GatesCleared = NextGate = NextIce = IceHits = 0;
             TimeLeft = TimeLimit;
         }
@@ -121,7 +128,7 @@ namespace PolarRun
             if (Phase == FlightPhase.Flying && paused)
             {
                 Phase = FlightPhase.Paused;
-                Pitch = Roll = 0f;
+                Acceleration = LateralSpeed = 0f;
             }
             else if (Phase == FlightPhase.Paused && !paused)
             {
@@ -137,12 +144,21 @@ namespace PolarRun
 
         public void Tick(float deltaTime, int throttle)
         {
-            float remaining = Math.Min(deltaTime, TimeLeft);
-            while (Phase == FlightPhase.Flying && remaining > 0f)
+            float duration = Math.Min(deltaTime, TimeLeft);
+            float startSpeed = Speed;
+            float startSide = Side;
+            double remaining = duration;
+            while (Phase == FlightPhase.Flying && remaining > 0d)
             {
-                float step = Math.Min(remaining, 0.05f);
+                float step = (float)Math.Min(remaining, 0.05d);
                 Advance(step, throttle);
                 remaining -= step;
+            }
+
+            if (Phase == FlightPhase.Flying && duration > 0f)
+            {
+                Acceleration = (Speed - startSpeed) / duration;
+                LateralSpeed = (Side - startSide) / duration;
             }
         }
 
@@ -153,8 +169,10 @@ namespace PolarRun
             float previousSide = Side;
             float previousSpeed = Speed;
             iceTime = Math.Max(0f, iceTime - dt);
-            float targetSpeed = OnIce || previousElapsed < impactUntil ? 8f : throttle > 0 ? MaxSpeed : throttle < 0 ? 10f : CruiseSpeed;
-            Speed = MoveTowards(Speed, targetSpeed, (targetSpeed < Speed ? 11f : 8f) * dt);
+            bool boosting = BoostTime > 0f && throttle >= 0;
+            float targetSpeed = OnIce || previousElapsed < impactUntil ? 8f :
+                throttle < 0 ? 10f : boosting ? BoostSpeed : throttle > 0 ? MaxSpeed : CruiseSpeed;
+            Speed = MoveTowards(Speed, targetSpeed, (targetSpeed < Speed ? 11f : boosting ? 13f : 8f) * dt);
             Side = MoveTowards(Side, Lane * LaneWidth, 6.5f * dt);
             float travel = (previousSpeed + Speed) * 0.5f * dt;
             float end = Math.Min(Route.FinishDistance, Position + travel);
@@ -188,16 +206,11 @@ namespace PolarRun
                 }
             }
 
-            float acceleration = (Speed - previousSpeed) / dt;
-            float sideSpeed = (Side - previousSide) / dt;
-            Pitch = MoveTowards(Pitch, Math.Max(-9f, Math.Min(9f, -acceleration)), 40f * dt);
-            Roll = MoveTowards(Roll, Math.Max(-12f, Math.Min(12f, -sideSpeed * 1.8f)), 48f * dt);
-
             if (Hull == 0 || ReachedDock || TimeLeft <= 0f)
             {
                 Phase = FlightPhase.Complete;
                 Speed = 0f;
-                Pitch = Roll = 0f;
+                Acceleration = LateralSpeed = 0f;
             }
         }
 
@@ -220,14 +233,25 @@ namespace PolarRun
                     Charges = Math.Min(MaxCharges, Charges + 1);
                     Signal(FlightFeedback.CellCollected, crossingTime);
                 }
+                else if (encounter.Kind == EncounterKind.BoostStrip)
+                {
+                    boostUntil = crossingTime + 2.8f;
+                    Signal(FlightFeedback.Boost, crossingTime);
+                }
                 else if (crossingTime < shieldUntil)
                 {
                     BlockedHits++;
+                    RegisterImpact(crossingSide, encounter.Side(crossingTime), 0.27f);
                     Signal(FlightFeedback.ShieldBlocked, crossingTime);
                 }
                 else
                 {
                     Hull--;
+                    float intensity = Math.Min(1f, 0.37f + Speed / 35f);
+                    if (encounter.Kind == EncounterKind.SteamVent)
+                        intensity *= 0.6f;
+                    RegisterImpact(crossingSide, encounter.Side(crossingTime), intensity);
+                    Speed *= 0.77f;
                     impactUntil = crossingTime + ImpactSlowdown;
                     Signal(FlightFeedback.Impact, crossingTime);
                     if (Hull == 0)
@@ -238,6 +262,13 @@ namespace PolarRun
                 }
             }
             return end;
+        }
+
+        private void RegisterImpact(float capsuleSide, float obstacleSide, float intensity)
+        {
+            ImpactSide = Math.Max(-1f, Math.Min(1f, (obstacleSide - capsuleSide) / 0.9f));
+            ImpactStrength = intensity;
+            ImpactVersion++;
         }
 
         private void Signal(FlightFeedback item, float elapsed)

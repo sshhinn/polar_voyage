@@ -2,14 +2,17 @@ using System;
 
 namespace PolarRun
 {
-    public enum EncounterKind { IceBlock, CargoSled, SteamVent, EnergyCell }
-    public enum FlightFeedback { None, Ice, Impact, ShieldActivated, ShieldBlocked, CellCollected }
+    public enum EncounterKind { IceBlock, CargoSled, SteamVent, EnergyCell, Bulkhead, BoostStrip }
+    public enum FlightFeedback { None, Ice, Impact, ShieldActivated, ShieldBlocked, CellCollected, Boost }
 
     public readonly struct TrackEncounter
     {
         public const float SteamCycle = 4f;
         private const float SteamDuration = 1.7f;
         private const float SteamWarning = 0.75f;
+        private const float BulkheadCycle = 5.2f;
+        private const float BulkheadClosed = 2.45f;
+        private const float BulkheadTravel = 0.55f;
 
         public readonly EncounterKind Kind;
         public readonly float Position;
@@ -34,9 +37,31 @@ namespace PolarRun
             return (Lane + (endLane - Lane) * travel) * FlightModel.LaneWidth;
         }
 
-        public bool Active(float elapsed) => Kind != EncounterKind.SteamVent || SteamPhase(elapsed) < SteamDuration;
+        public bool Active(float elapsed) => Kind switch
+        {
+            EncounterKind.SteamVent => SteamPhase(elapsed) < SteamDuration,
+            EncounterKind.Bulkhead => Clearance(elapsed) < 1.47f,
+            _ => true
+        };
 
-        public bool Warning(float elapsed) => Kind == EncounterKind.SteamVent && SteamPhase(elapsed) >= SteamCycle - SteamWarning;
+        public bool Warning(float elapsed) => Kind switch
+        {
+            EncounterKind.SteamVent => SteamPhase(elapsed) >= SteamCycle - SteamWarning,
+            EncounterKind.Bulkhead => BulkheadPhase(elapsed) >= BulkheadCycle - 1f,
+            _ => false
+        };
+
+        // This is the lower edge of the moving blade, in metres above the deck.
+        public float Clearance(float elapsed)
+        {
+            float phase = BulkheadPhase(elapsed);
+            float opening = Math.Max(0f, Math.Min(1f, (phase - BulkheadClosed) / BulkheadTravel));
+            float closing = Math.Max(0f, Math.Min(1f, (BulkheadCycle - phase) / BulkheadTravel));
+            float progress = Math.Min(opening, closing);
+            return 0.16f + 2.44f * progress * progress * (3f - 2f * progress);
+        }
+
+        private float BulkheadPhase(float elapsed) => (elapsed + offset) % BulkheadCycle;
 
         public float SecondsToSteam(float elapsed) => SteamCycle - SteamPhase(elapsed);
 

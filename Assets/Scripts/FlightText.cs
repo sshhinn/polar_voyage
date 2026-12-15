@@ -2,14 +2,13 @@ namespace PolarRun
 {
     public readonly struct VisorReadout
     {
-        public readonly string Heading, Message, Telemetry;
+        public readonly string Heading, Message;
         public readonly bool Caution;
 
-        public VisorReadout(string heading, string message, string telemetry, bool caution)
+        public VisorReadout(string heading, string message, bool caution)
         {
             Heading = heading;
             Message = message;
-            Telemetry = telemetry;
             Caution = caution;
         }
     }
@@ -50,6 +49,7 @@ namespace PolarRun
             FlightFeedback.ShieldActivated => "ЩИТ ВКЛЮЧЁН",
             FlightFeedback.ShieldBlocked => "ЩИТ ПОГЛОТИЛ УДАР",
             FlightFeedback.CellCollected => "ЭНЕРГОЯЧЕЙКА СОБРАНА",
+            FlightFeedback.Boost => "ФОРСАЖ · ТЯГА ПОВЫШЕНА",
             FlightFeedback.Ice => "НАЛЕДЬ · СКОРОСТЬ СНИЖЕНА",
             _ => string.Empty
         };
@@ -68,6 +68,9 @@ namespace PolarRun
                         EncounterKind.IceBlock => $"ЗАВАЛ {lane}",
                         EncounterKind.CargoSled => "ТЕЛЕЖКА ПЕРЕСЕКАЕТ ПУТЬ",
                         EncounterKind.EnergyCell => $"ЗАРЯД {lane}",
+                        EncounterKind.BoostStrip => $"ФОРСАЖ {lane}",
+                        EncounterKind.Bulkhead => encounter.Active(flight.Elapsed) ? $"ЗАСЛОНКА ЗАКРЫТА {lane}" :
+                            encounter.Warning(flight.Elapsed) ? $"ЗАСЛОНКА ЗАКРЫВАЕТСЯ {lane}" : $"ЗАСЛОНКА ОТКРЫТА {lane}",
                         _ => encounter.Active(flight.Elapsed) ? $"ВЫБРОС ПАРА {lane}" : $"КЛАПАН {lane} · {encounter.SecondsToSteam(flight.Elapsed):0.0} с"
                     };
                     return $"{hazard}  /  {System.Math.Ceiling(distance):0} м";
@@ -110,12 +113,11 @@ namespace PolarRun
             }
             else
             {
-                notice = $"A / ПРОБЕЛ   ·   {Action(flight)}";
+                notice = flight.Phase == FlightPhase.Ready ? flight.Route.Briefing :
+                    flight.Phase == FlightPhase.Complete && !flight.Delivered ? Failure(flight) : Action(flight);
                 caution = flight.Phase == FlightPhase.Paused || flight.Phase == FlightPhase.Complete && !flight.Delivered;
             }
-            float speed = flying ? flight.Speed : 0f;
-            string telemetry = $"{System.Math.Ceiling(flight.TimeLeft):00} с · {speed:0} м/с · {flight.GatesCleared}/{FlightModel.GateCount} ВОРОТ · КОРПУС {flight.Hull}/{FlightModel.MaxHull} · {ShieldStatus(flight)}";
-            return new VisorReadout(heading, notice, telemetry, caution);
+            return new VisorReadout(heading, notice, caution);
         }
     }
 }

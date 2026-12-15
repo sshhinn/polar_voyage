@@ -10,12 +10,13 @@ namespace PolarRun
         public const int RequiredGates = 6;
         public const float TimeLimit = 45f;
         public const float LaneWidth = 3.2f;
-        public const float FinishDistance = 496f;
+        public const int GateCount = 8;
         private const float CruiseSpeed = 15f;
-        private const float GateTolerance = 1.37f;
+        private const float IceSlowdown = 2.2f;
+        private const float IceTolerance = 1.2f;
 
-        private static readonly int[] GateLanes = { 0, -1, 1, 0, 1, -1, 0, 1 };
-        private readonly GateResult[] results = new GateResult[GateLanes.Length];
+        private readonly GateResult[] results = new GateResult[GateCount];
+        private float iceTime;
 
         public FlightPhase Phase { get; private set; }
         public float Position { get; private set; }
@@ -27,19 +28,53 @@ namespace PolarRun
         public int Lane { get; private set; }
         public int GatesCleared { get; private set; }
         public int NextGate { get; private set; }
-        public bool Delivered => Phase == FlightPhase.Complete && Position >= FinishDistance && GatesCleared >= RequiredGates;
-
-        public static int GateCount => GateLanes.Length;
-        public static float GateZ(int index) => 44f + 57f * index;
-        public static float GateX(int index) => GateLanes[index] * LaneWidth;
+        public int Sector { get; private set; }
+        public int NextIce { get; private set; }
+        public int IceHits { get; private set; }
+        public bool OnIce => iceTime > 0f;
+        public FlightRoute Route => FlightRoute.At(Sector);
+        public bool LastSector => Sector == FlightRoute.Count - 1;
+        public bool ReachedDock => Position >= Route.FinishDistance;
+        public bool Delivered => Phase == FlightPhase.Complete && ReachedDock && GatesCleared >= RequiredGates;
+        public bool HasNextGate => NextGate < GateCount;
+        public float NextDistance => (HasNextGate ? Route.GateZ(NextGate) : Route.FinishDistance) - Position;
         public GateResult Result(int index) => results[index];
 
         public void Start()
         {
-            Array.Clear(results, 0, results.Length);
+            Reset();
             Phase = FlightPhase.Flying;
-            Position = Side = Speed = Pitch = Roll = 0f;
-            Lane = GatesCleared = NextGate = 0;
+        }
+
+        public void Primary()
+        {
+            switch (Phase)
+            {
+                case FlightPhase.Paused:
+                    SetPaused(false);
+                    break;
+                case FlightPhase.Complete when Delivered && !LastSector:
+                    Sector++;
+                    Reset();
+                    Phase = FlightPhase.Ready;
+                    break;
+                case FlightPhase.Complete when Delivered:
+                    Sector = 0;
+                    Reset();
+                    Phase = FlightPhase.Ready;
+                    break;
+                case FlightPhase.Ready:
+                case FlightPhase.Complete:
+                    Start();
+                    break;
+            }
+        }
+
+        private void Reset()
+        {
+            Array.Clear(results, 0, results.Length);
+            Position = Side = Speed = Pitch = Roll = iceTime = 0f;
+            Lane = GatesCleared = NextGate = NextIce = IceHits = 0;
             TimeLeft = TimeLimit;
         }
 
@@ -64,27 +99,49 @@ namespace PolarRun
 
         public void Tick(float deltaTime, int throttle)
         {
-            if (Phase != FlightPhase.Flying || deltaTime <= 0f)
-                return;
+            float remaining = Math.Min(deltaTime, TimeLeft);
+            while (Phase == FlightPhase.Flying && remaining > 0f)
+            {
+                float step = Math.Min(remaining, 0.05f);
+                Advance(step, throttle);
+                remaining -= step;
+            }
+        }
 
-            float dt = Math.Min(deltaTime, TimeLeft);
+        private void Advance(float dt, int throttle)
+        {
             float previousPosition = Position;
             float previousSide = Side;
             float previousSpeed = Speed;
-            float targetSpeed = CruiseSpeed + (throttle > 0 ? 8f : throttle < 0 ? -5f : 0f);
+            iceTime = Math.Max(0f, iceTime - dt);
+            float targetSpeed = OnIce ? 8f : CruiseSpeed + (throttle > 0 ? 8f : throttle < 0 ? -5f : 0f);
             Speed = MoveTowards(Speed, targetSpeed, (targetSpeed < Speed ? 11f : 8f) * dt);
             Side = MoveTowards(Side, Lane * LaneWidth, 6.5f * dt);
-            Position = Math.Min(FinishDistance, Position + Speed * dt);
-            TimeLeft = Math.Max(0f, TimeLeft - dt);
+            float travel = (previousSpeed + Speed) * 0.5f * dt;
+            Position = Math.Min(Route.FinishDistance, Position + travel);
+            float usedTime = ReachedDock ? (Route.FinishDistance - previousPosition) / travel * dt : dt;
+            TimeLeft = Math.Max(0f, TimeLeft - usedTime);
 
-            while (NextGate < GateCount && GateZ(NextGate) <= Position)
+            while (NextGate < GateCount && Route.GateZ(NextGate) <= Position)
             {
-                float fraction = (GateZ(NextGate) - previousPosition) / (Position - previousPosition);
+                float fraction = (Route.GateZ(NextGate) - previousPosition) / travel;
                 float crossingSide = previousSide + (Side - previousSide) * fraction;
-                bool cleared = Math.Abs(crossingSide - GateX(NextGate)) <= GateTolerance;
+                bool cleared = Math.Abs(crossingSide - Route.GateX(NextGate)) <= Route.GateTolerance;
                 results[NextGate++] = cleared ? GateResult.Cleared : GateResult.Missed;
                 if (cleared)
                     GatesCleared++;
+            }
+
+            while (NextIce < Route.IceCount && Route.GetIce(NextIce).Position <= Position)
+            {
+                FlightRoute.IcePatch patch = Route.GetIce(NextIce++);
+                float fraction = (patch.Position - previousPosition) / travel;
+                float crossingSide = previousSide + (Side - previousSide) * fraction;
+                if (Math.Abs(crossingSide - patch.Lane * LaneWidth) <= IceTolerance)
+                {
+                    iceTime = IceSlowdown;
+                    IceHits++;
+                }
             }
 
             float acceleration = (Speed - previousSpeed) / dt;
@@ -92,9 +149,10 @@ namespace PolarRun
             Pitch = MoveTowards(Pitch, Math.Max(-9f, Math.Min(9f, -acceleration)), 40f * dt);
             Roll = MoveTowards(Roll, Math.Max(-12f, Math.Min(12f, -sideSpeed * 1.8f)), 48f * dt);
 
-            if (Position >= FinishDistance || TimeLeft <= 0f)
+            if (ReachedDock || TimeLeft <= 0f)
             {
                 Phase = FlightPhase.Complete;
+                Speed = 0f;
                 Pitch = Roll = 0f;
             }
         }

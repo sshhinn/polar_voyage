@@ -251,7 +251,7 @@ namespace PolarRun
 
         public void Impact() => flashTime = 0.32f;
 
-        public void Update(FlightModel flight, CabinMotion motion, float steer, float throttle,
+        public void Update(FlightModel flight, float steer, float throttle,
             bool leftGrip, bool rightGrip, bool vr, string chair, string vest, bool showGateNotice)
         {
             float dt = Time.unscaledDeltaTime;
@@ -276,7 +276,7 @@ namespace PolarRun
             string summary = flight.Phase == FlightPhase.Ready ? "МИНИМУМ 6/8 ВОРОТ · ФИНИШ У ЯНТАРНОЙ ЛИНИИ" :
                 flight.Phase == FlightPhase.Complete ? $"ВОРОТА {flight.GatesCleared}/8 · КОРПУС {flight.Hull}/3 · {flight.Elapsed:0.0} С" : hint;
             Set(controls, summary);
-            Set(status, $"{FlightText.ShieldStatus(flight)} · {chair} {motion.Pitch:+0;-0;0}° · ЖИЛЕТ {vest}");
+            Set(status, $"{FlightText.ShieldStatus(flight)} · {chair} {flight.Pitch:+0;-0;0}° · ЖИЛЕТ {vest}");
             for (int i = 0; i < gateLights.Length; i++)
                 gateLights[i].sharedMaterial = flight.Result(i) == GateResult.Cleared ? green :
                     flight.Result(i) == GateResult.Missed ? red : flight.NextGate == i ? teal : off;

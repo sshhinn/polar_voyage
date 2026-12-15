@@ -38,6 +38,9 @@ namespace PolarRun
         public float TimeLeft { get; private set; } = TimeLimit;
         public float Acceleration { get; private set; }
         public float LateralSpeed { get; private set; }
+        public CabinMotion Motion { get; } = new CabinMotion();
+        public float Pitch => Motion.Pitch;
+        public float Roll => Motion.Roll;
         public float ImpactStrength { get; private set; }
         public float ImpactSide { get; private set; }
         public int ImpactVersion { get; private set; }
@@ -110,6 +113,7 @@ namespace PolarRun
             impactUntil = boostUntil = shieldUntil = feedbackUntil = 0f;
             ImpactStrength = ImpactSide = 0f;
             Position = Side = Speed = Acceleration = LateralSpeed = iceTime = 0f;
+            Motion.Reset();
             Lane = GatesCleared = NextGate = NextIce = IceHits = 0;
             TimeLeft = TimeLimit;
         }

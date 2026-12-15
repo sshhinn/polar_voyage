@@ -34,7 +34,7 @@
 
 ## Открытие в Unity
 
-1. Распакуйте ZIP. Откройте папку с `Assets`, `Packages` и `ProjectSettings` через **Unity Hub → Add project from disk**. Версия редактора — **2022.3.62f1 LTS**.
+1. Распакуйте ZIP в новую папку. Так Unity откроет проект со скриптами из архива и создаст для него отдельный кэш. Откройте папку с `Assets`, `Packages` и `ProjectSettings` через **Unity Hub → Add project from disk**. Версия редактора — **2022.3.62f1 LTS**.
 2. Дождитесь импорта. Если редактор предлагает включить Input System, подтвердите и перезапустите редактор.
 3. Откройте `Assets/Scenes/PolarRun.unity`. Для проверки на мониторе нажмите **Play**.
 4. На Windows для VR подключите шлем, выберите активную среду OpenXR и один раз запустите в редакторе **Polar Run → Configure Windows OpenXR**. Для Quest в PC VR используйте Meta Quest Link как OpenXR runtime. Для SteamVR-гарнитур выставьте SteamVR.

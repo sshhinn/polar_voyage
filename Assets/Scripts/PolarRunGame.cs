@@ -22,7 +22,6 @@ namespace PolarRun
 
         private const float EyeHeight = 1.25f;
         private readonly FlightModel flight = new FlightModel();
-        private readonly CabinMotion motion = new CabinMotion();
         private readonly TwoHandYoke yoke = new TwoHandYoke();
         private readonly TactSuitLink vest = new TactSuitLink();
         private readonly FuturiftEmulatorLink emulator = new FuturiftEmulatorLink();
@@ -122,7 +121,7 @@ namespace PolarRun
             bool collision = previousImpact != flight.ImpactVersion;
             if (collision)
             {
-                motion.Impact(flight.ImpactStrength, flight.ImpactSide);
+                flight.Motion.Impact(flight.ImpactStrength, flight.ImpactSide);
                 console.Impact();
                 Feedback(flight.ImpactStrength, flight.ImpactSide, false);
             }
@@ -144,11 +143,11 @@ namespace PolarRun
                 flightAudio.Warning();
             }
 
-            motion.Tick(Time.unscaledDeltaTime, flying, flight.Elapsed, flight.Speed, flight.Acceleration,
+            flight.Motion.Tick(Time.unscaledDeltaTime, flying, flight.Elapsed, flight.Speed, flight.Acceleration,
                 flight.LateralSpeed, throttle > 0 || flight.BoostTime > 0f && throttle >= 0, flight.OnIce);
             AnimateCabin();
             SendScheduledMotion();
-            console.Update(flight, motion, steerVisual, throttleVisual, xrActive && yoke.LeftGrip,
+            console.Update(flight, steerVisual, throttleVisual, xrActive && yoke.LeftGrip,
                 xrActive && yoke.RightGrip, xrActive, linkNote,
                 vest.Connected ? "СВЯЗЬ" : vestEnabled ? "—" : "ВЫКЛ", Time.unscaledTime < gateNoticeUntil);
         }
@@ -156,12 +155,12 @@ namespace PolarRun
         private void AnimateCabin()
         {
             Vector3 pivot = Vector3.up * 1.06f;
-            Quaternion angle = Quaternion.Euler(motion.Pitch, 0f, motion.Roll);
-            Vector3 shake = Vector3.up * motion.Shake;
+            Quaternion angle = Quaternion.Euler(flight.Pitch, 0f, flight.Roll);
+            Vector3 shake = Vector3.up * flight.Motion.Shake;
             shell.SetLocalPositionAndRotation(pivot - angle * pivot + shake, angle);
             // Preserve tracked head rotation, and limit artificial horizon motion with a headset.
             float gain = xrActive ? (emulator.Enabled ? 0.28f : 0.42f) : 1f;
-            Quaternion eyeAngle = Quaternion.Euler(motion.Pitch * gain, 0f, motion.Roll * gain);
+            Quaternion eyeAngle = Quaternion.Euler(flight.Pitch * gain, 0f, flight.Roll * gain);
             eyeRig.SetLocalPositionAndRotation(pivot - eyeAngle * pivot + shake * gain, eyeAngle);
         }
 
@@ -339,7 +338,6 @@ namespace PolarRun
             view.SetRoute(flight.Route);
             if (previous != FlightPhase.Flying && flight.Phase == FlightPhase.Flying && previous != FlightPhase.Paused)
             {
-                motion.CancelImpact();
                 gateNoticeUntil = 0f;
                 flightAudio.Launch();
             }
@@ -358,9 +356,9 @@ namespace PolarRun
             flight.SetPaused(paused);
             if (paused)
             {
-                motion.CancelImpact();
+                flight.Motion.CancelImpact();
                 yoke.Reset();
-                if (previous == FlightPhase.Flying || motion.Settling)
+                if (previous == FlightPhase.Flying || flight.Motion.Settling)
                     StopMotion();
             }
         }
@@ -474,7 +472,7 @@ namespace PolarRun
         {
             finishImpact = false;
             vest.CancelPending();
-            motion.CancelImpact();
+            flight.Motion.CancelImpact();
             NeutralMotion();
         }
 
@@ -493,10 +491,10 @@ namespace PolarRun
                 return;
             double period = 1.0 / emulatorUpdatesPerSecond;
             nextSignal += (System.Math.Floor((now - nextSignal) / period) + 1) * period;
-            bool enabled = (flight.Phase == FlightPhase.Flying || flight.Phase == FlightPhase.Complete && finishImpact && motion.Settling) &&
+            bool enabled = (flight.Phase == FlightPhase.Flying || flight.Phase == FlightPhase.Complete && finishImpact && flight.Motion.Settling) &&
                 (!xrActive || hasXrPose);
-            SendMotion(enabled ? motion.Pitch * chairStrength * (invertChairPitch ? -1f : 1f) : 0f,
-                enabled ? motion.Roll * chairStrength * (invertChairRoll ? -1f : 1f) : 0f);
+            SendMotion(enabled ? flight.Pitch * chairStrength * (invertChairPitch ? -1f : 1f) : 0f,
+                enabled ? flight.Roll * chairStrength * (invertChairRoll ? -1f : 1f) : 0f);
         }
 
         private void SendMotion(float pitch, float roll)

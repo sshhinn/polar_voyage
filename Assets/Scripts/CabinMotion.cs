@@ -28,6 +28,12 @@ namespace PolarRun
 
         public void CancelImpact() => contactTime = ContactDuration;
 
+        internal void Reset()
+        {
+            CancelImpact();
+            Pitch = Roll = Shake = 0f;
+        }
+
         public void Tick(float dt, bool flying, float elapsed, float speed, float acceleration,
             float lateralSpeed, bool throttle, bool rough)
         {

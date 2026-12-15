@@ -64,13 +64,13 @@ Shader "Polar Run/Surface"
                 return output;
             }
 
-            float3 SurfaceMap(sampler2D map, float3 point, float3 normal)
+            float3 SurfaceMap(sampler2D map, float3 samplePosition, float3 normal)
             {
                 float3 weights = abs(normal);
                 weights *= weights;
                 weights /= max(0.001, dot(weights, float3(1, 1, 1)));
-                return tex2D(map, point.zy).rgb * weights.x + tex2D(map, point.xz).rgb * weights.y +
-                    tex2D(map, point.xy).rgb * weights.z;
+                return tex2D(map, samplePosition.zy).rgb * weights.x + tex2D(map, samplePosition.xz).rgb * weights.y +
+                    tex2D(map, samplePosition.xy).rgb * weights.z;
             }
 
             half4 Frag(Varyings input) : SV_Target

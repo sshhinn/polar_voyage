@@ -10,7 +10,6 @@ namespace PolarRun
         private static readonly Color Border = new Color32(45, 80, 99, 255);
         private static readonly Color Amber = new Color32(255, 186, 90, 255);
         private static readonly Color Green = new Color32(103, 241, 161, 255);
-        private static readonly Color Violet = new Color32(222, 169, 255, 255);
         private static readonly Color Red = new Color32(255, 122, 129, 255);
         private static readonly Color Dim = new Color32(20, 42, 57, 255);
         private readonly Color cue;
@@ -97,14 +96,23 @@ namespace PolarRun
                     Fill(new Rect(left + 18, 91, 12, 3), Ink);
             }
 
-            string ice = FlightText.IceNotice(flight);
-            if (ice.Length > 0)
+            string trackNotice = FlightText.TrackNotice(flight);
+            if (trackNotice.Length > 0)
             {
-                Rect warning = new Rect(width * 0.5f - 136, 111, 272, 32);
-                Card(warning, Violet);
-                Text(warning, ice, 13, Violet, true, TextAnchor.MiddleCenter);
+                Rect warning = new Rect(width * 0.5f - 166, 111, 332, 32);
+                Card(warning, Amber);
+                Text(warning, trackNotice, 13, Amber, true, TextAnchor.MiddleCenter);
             }
-            if (showGateNotice && flight.NextGate > 0)
+            string feedback = FlightText.Feedback(flight);
+            if (feedback.Length > 0)
+            {
+                Color color = flight.Feedback == FlightFeedback.Impact ? Red :
+                    flight.Feedback == FlightFeedback.Ice ? Amber : cue;
+                Rect notice = new Rect(width * 0.5f - 151, height - 157, 302, 34);
+                Card(notice, color);
+                Text(notice, feedback, 14, color, true, TextAnchor.MiddleCenter);
+            }
+            else if (showGateNotice && flight.NextGate > 0)
             {
                 bool accepted = flight.Result(flight.NextGate - 1) == GateResult.Cleared;
                 Color status = accepted ? Green : Red;
@@ -143,9 +151,20 @@ namespace PolarRun
             Axis(x + 13, y + 30, "ТАНГАЖ", flight.Pitch, 9f);
             Axis(x + 13, y + 52, "КРЕН", flight.Roll, 12f);
 
-            Rect controls = new Rect(width * 0.5f - 185, height - 53, 370, 26);
+            float center = width * 0.5f - 155;
+            Color hullColor = flight.Hull <= 1 ? Red : Green;
+            Color shieldColor = flight.ShieldTime > 0f ? cue : flight.Charges > 0 ? Ink : Muted;
+            Card(new Rect(center, y, 310, 46), flight.ShieldTime > 0f ? cue : Border);
+            Text(new Rect(center + 12, y + 6, 73, 31), "КОРПУС", 13, Ink, true);
+            for (int i = 0; i < FlightModel.MaxHull; i++)
+                Fill(new Rect(center + 86 + i * 19, y + 19, 15, 8), i < flight.Hull ? hullColor : Border);
+            Text(new Rect(center + 156, y + 6, 140, 31), FlightText.ShieldStatus(flight), 14, shieldColor, true, TextAnchor.MiddleRight);
+            if (flight.ShieldTime > 0f)
+                Fill(new Rect(center + 155, y + 40, 141 * flight.ShieldTime / FlightModel.ShieldDuration, 2), cue);
+
+            Rect controls = new Rect(width * 0.5f - 199, height - 53, 398, 26);
             Fill(controls, Panel);
-            Text(controls, "A D  ПОЛОСА   /   W S  СКОРОСТЬ   /   ESC  ПАУЗА   /   M  " + (muted ? "ВКЛ. ЗВУК" : "ЗВУК"),
+            Text(controls, "A D  ПОЛОСА   /   W S  СКОРОСТЬ   /   E  ЩИТ   /   ESC  ПАУЗА   /   M  " + (muted ? "ВКЛ. ЗВУК" : "ЗВУК"),
                 11, Muted, true, TextAnchor.MiddleCenter);
         }
 
@@ -186,7 +205,8 @@ namespace PolarRun
                     ? flight.LastSector ? "Образец принят. Все три сектора пройдены." : "Образец просканирован. Открыт следующий сектор."
                     : FlightText.Failure(flight);
                 Text(new Rect(x + 25, y + 106, 395, 24), result, 17, Ink);
-                Text(new Rect(x + 25, y + 133, 395, 24), $"Ворота {flight.GatesCleared} из 8   ·   Время {FlightModel.TimeLimit - flight.TimeLeft:0.0} с   ·   Наледь {flight.IceHits}", 15, Muted);
+                Text(new Rect(x + 25, y + 133, 395, 24), $"Ворота {flight.GatesCleared} из 8   ·   Время {FlightModel.TimeLimit - flight.TimeLeft:0.0} с   ·   Корпус {flight.Hull}/{FlightModel.MaxHull}", 15, Muted);
+                Text(new Rect(x + 25, y + 153, 395, 20), $"Ячейки {flight.CellsCollected}   ·   Щит отбил {flight.BlockedHits}   ·   Наледь {flight.IceHits}", 13, Muted);
             }
 
             Rect action = new Rect(x + 25, y + 179, 205, 43);
@@ -195,7 +215,7 @@ namespace PolarRun
             bool clicked = GUI.Button(action, FlightText.Action(flight), button);
             GUI.backgroundColor = saved;
             Text(new Rect(x + 247, y + 186, 169, 31), "ПРОБЕЛ  /  КНОПКА A", 12, Muted, true);
-            Text(new Rect(x + 25, y + 232, 396, 21), "F9  СВЯЗЬ С КРЕСЛОМ     C  ЦЕНТР VR", 11, Muted, true);
+            Text(new Rect(x + 25, y + 232, 396, 21), "E  ЩИТ     F9  СВЯЗЬ С КРЕСЛОМ     C  ЦЕНТР VR", 11, Muted, true);
             return clicked;
         }
 

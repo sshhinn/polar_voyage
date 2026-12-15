@@ -11,6 +11,9 @@ namespace PolarRun
         private readonly AudioClip cleared;
         private readonly AudioClip missed;
         private readonly AudioClip warning;
+        private readonly AudioClip impact;
+        private readonly AudioClip charge;
+        private readonly AudioClip shield;
         private readonly AudioClip delivered;
         private readonly AudioClip failed;
 
@@ -28,6 +31,9 @@ namespace PolarRun
             cleared = MakeTones("Gate accepted", 0.10f, 580, 870);
             missed = MakeTones("Gate missed", 0.14f, 235, 165);
             warning = MakeTones("Airlock alert", 0.12f, 420, 420);
+            impact = MakeTones("Hull impact", 0.12f, 142, 91);
+            charge = MakeTones("Energy cell", 0.105f, 600, 805, 1020);
+            shield = MakeTones("Shield", 0.08f, 440, 660);
             delivered = MakeTones("Sample received", 0.20f, 330, 415, 495, 660);
             failed = MakeTones("Flight incomplete", 0.20f, 300, 225, 150);
         }
@@ -43,13 +49,27 @@ namespace PolarRun
         public void Launch() => radio.PlayOneShot(launch, 0.48f);
         public void Gate(bool clearedGate) => radio.PlayOneShot(clearedGate ? cleared : missed, 0.45f);
         public void Warning() => radio.PlayOneShot(warning, 0.32f);
+        public void Encounter(FlightFeedback feedback)
+        {
+            AudioClip clip = feedback switch
+            {
+                FlightFeedback.Impact => impact,
+                FlightFeedback.CellCollected => charge,
+                FlightFeedback.ShieldActivated or FlightFeedback.ShieldBlocked => shield,
+                FlightFeedback.Ice => warning,
+                _ => null
+            };
+            if (clip != null)
+                radio.PlayOneShot(clip, 0.47f);
+        }
+
         public void Complete(bool success) => radio.PlayOneShot(success ? delivered : failed, 0.55f);
 
         public void Release()
         {
             motor.Stop();
             radio.Stop();
-            foreach (AudioClip clip in new[] { motor.clip, launch, cleared, missed, warning, delivered, failed })
+            foreach (AudioClip clip in new[] { motor.clip, launch, cleared, missed, warning, impact, charge, shield, delivered, failed })
                 Object.Destroy(clip);
         }
 

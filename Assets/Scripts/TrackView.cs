@@ -6,13 +6,35 @@ namespace PolarRun
 {
     public sealed class TrackView
     {
+        private sealed class EncounterView
+        {
+            public readonly Transform Root;
+            public readonly Transform Effect;
+            public readonly Renderer Lamp;
+
+            public EncounterView(Transform root, Transform effect = null, Renderer lamp = null)
+            {
+                Root = root;
+                Effect = effect;
+                Lamp = lamp;
+            }
+        }
+
         private readonly List<Material> materials = new List<Material>();
         private readonly List<Mesh> meshes = new List<Mesh>();
         private readonly Renderer[][] gateSignals = new Renderer[FlightModel.GateCount][];
         private readonly Transform parent;
         private Transform track;
         private FlightRoute route;
+        private EncounterView[] encounterViews;
         private readonly Shader shader;
+        private readonly Texture2D iceMap;
+        private readonly Texture2D metalMap;
+        private readonly Mesh crystalMesh;
+        private readonly Mesh sledMesh;
+        private readonly Material crystal;
+        private readonly Material grate;
+        private Renderer cockpitSignal;
         private readonly Material frame;
         private readonly Material steel;
         private readonly Material frost;
@@ -27,17 +49,26 @@ namespace PolarRun
         private readonly Material clearedGate;
         private readonly Material missedGate;
         private readonly Material idleGate;
+        private readonly Material hazardRed;
+        private readonly Material steamLight;
         private int displayedNextGate = -1;
 
         public TrackView(Transform parent, Color cueColor, FlightRoute initialRoute)
         {
             this.parent = parent;
             shader = Resources.Load<Shader>("PolarSurface");
-            frame = Coat(24, 40, 56);
-            steel = Coat(63, 87, 100);
-            frost = Coat(27, 88, 130, ice: 1f);
+            iceMap = Resources.Load<Texture2D>("SurfaceTextures/GlacialIce");
+            metalMap = Resources.Load<Texture2D>("SurfaceTextures/Gunmetal");
+            crystalMesh = Resources.LoadAll<Mesh>("Models/IceCrystal")[0];
+            sledMesh = Resources.LoadAll<Mesh>("Models/SledChassis")[0];
+            frame = Coat(19, 30, 43);
+            steel = Coat(80, 107, 125);
+            grate = Coat(59, 85, 101);
+            frost = Coat(22, 72, 111, ice: 1f);
+            crystal = Coat(55, 188, 219, 0.26f, ice: 1f);
             paleIce = Coat(42, 116, 153, ice: 1f);
-            road = Coat(30, 53, 65);
+            road = Coat(39, 62, 78);
+            road.SetFloat("_Deck", 1f);
             dash = Coat(106, 156, 169, 0.35f);
             cyan = Coat(51, 208, 221, 1.15f);
             amber = Coat(255, 180, 77, 1.17f);
@@ -47,6 +78,9 @@ namespace PolarRun
             clearedGate = Coat(67, 241, 150, 1.1f);
             missedGate = Coat(249, 94, 100, 1.1f);
             idleGate = Coat(68, 109, 127, 0.65f);
+            hazardRed = Coat(255, 73, 50, 1.2f);
+            steamLight = new Material(Resources.Load<Shader>("PolarSteam"));
+            materials.Add(steamLight);
 
             SetRoute(initialRoute);
         }
@@ -64,6 +98,7 @@ namespace PolarRun
                 meshes.Clear();
             }
             route = target;
+            ApplyTheme(target.Theme);
             displayedNextGate = -1;
             track = Group(parent, route.Name, Vector3.zero);
             BuildTunnel();
@@ -72,16 +107,48 @@ namespace PolarRun
                 AddGate(index);
             for (int i = 0; i < route.IceCount; i++)
                 AddIcePatch(route.GetIce(i));
+            encounterViews = new EncounterView[route.EncounterCount];
+            for (int i = 0; i < encounterViews.Length; i++)
+                encounterViews[i] = AddEncounter(route.Encounter(i));
             BuildFinish();
+        }
+
+        private void ApplyTheme(RouteTheme theme)
+        {
+            if (theme == RouteTheme.Airlock)
+            {
+                frost.color = new Color32(23, 52, 83, 255);
+                paleIce.color = new Color32(40, 80, 110, 255);
+                road.color = new Color32(61, 58, 60, 255);
+                road.SetColor("_GuideGlow", new Color(0.26f, 0.11f, 0.025f));
+            }
+            else if (theme == RouteTheme.Rift)
+            {
+                frost.color = new Color32(31, 75, 118, 255);
+                paleIce.color = new Color32(57, 134, 168, 255);
+                road.color = new Color32(37, 56, 76, 255);
+                road.SetColor("_GuideGlow", new Color(0.047f, 0.15f, 0.24f));
+            }
+            else
+            {
+                frost.color = new Color32(22, 72, 111, 255);
+                paleIce.color = new Color32(42, 116, 153, 255);
+                road.color = new Color32(39, 62, 78, 255);
+                road.SetColor("_GuideGlow", new Color(0.02f, 0.18f, 0.21f));
+            }
         }
 
         public void BuildCockpit(Transform cockpit)
         {
             Material interior = Coat(12, 21, 33);
-            Material console = Coat(30, 48, 62);
+            Material console = Coat(38, 62, 80);
+            Material cabinAlloy = Coat(89, 116, 135);
+            interior.SetFloat("_Cabin", 1f);
+            console.SetFloat("_Cabin", 1f);
+            cabinAlloy.SetFloat("_Cabin", 1f);
             Box(cockpit, "Dashboard", new Vector3(0, 0.46f, 1.13f), new Vector3(2.78f, 0.25f, 0.78f), interior);
             Box(cockpit, "Dashboard bezel", new Vector3(0, 0.595f, 1.35f), new Vector3(2.70f, 0.055f, 0.36f), console);
-            Box(cockpit, "Dashboard light", new Vector3(0, 0.621f, 1.52f), new Vector3(2.34f, 0.013f, 0.015f), cyan);
+            cockpitSignal = Box(cockpit, "Dashboard light", new Vector3(0, 0.621f, 1.52f), new Vector3(2.34f, 0.013f, 0.015f), cyan);
             Box(cockpit, "Canopy header", new Vector3(0, 2.26f, 1.45f), new Vector3(3.05f, 0.20f, 0.39f), interior);
             Box(cockpit, "Header trim", new Vector3(0, 2.14f, 1.32f), new Vector3(2.85f, 0.055f, 0.19f), console);
             for (int side = -1; side <= 1; side += 2)
@@ -91,6 +158,13 @@ namespace PolarRun
                 Beam(cockpit, "Canopy inner edge", new Vector3(side * 1.35f, 0.65f, 1.14f),
                     new Vector3(side * 1.21f, 2.08f, 1.34f), 0.023f, 0.023f, console);
                 Box(cockpit, "Side housing", new Vector3(side * 1.17f, 0.60f, 1.05f), new Vector3(0.52f, 0.14f, 0.45f), console);
+                Box(cockpit, "Console bevel", new Vector3(side * 0.94f, 0.626f, 1.33f), new Vector3(0.48f, 0.062f, 0.41f), cabinAlloy,
+                    Quaternion.Euler(-9f, side * 6f, 0f));
+                Box(cockpit, "Inset instrument glass", new Vector3(side * 0.95f, 0.663f, 1.33f), new Vector3(0.38f, 0.024f, 0.33f), interior,
+                    Quaternion.Euler(-9f, side * 6f, 0f));
+                Box(cockpit, "Instrument telltale", new Vector3(side * 0.95f, 0.684f, 1.35f), new Vector3(0.26f, 0.012f, 0.09f), side < 0 ? cyan : amber);
+                Beam(cockpit, "Canopy reinforcement", new Vector3(side * 1.32f, 0.44f, 1.12f),
+                    new Vector3(side * 1.18f, 2.09f, 1.39f), 0.043f, 0.076f, cabinAlloy);
                 for (int lamp = 0; lamp < 5; lamp++)
                     Box(cockpit, "Cabin status LED", new Vector3(side * (0.95f + lamp * 0.07f), 0.677f, 1.13f),
                         new Vector3(0.027f, 0.012f, 0.11f), lamp < 3 ? cyan : amber);
@@ -117,6 +191,35 @@ namespace PolarRun
             displayedNextGate = flight.NextGate;
         }
 
+        public void RefreshEncounters(FlightModel flight)
+        {
+            float elapsed = flight.Elapsed;
+            steamLight.SetFloat("_Elapsed", elapsed);
+            cockpitSignal.sharedMaterial = flight.Feedback == FlightFeedback.Impact ? hazardRed : flight.ShieldTime > 0f ? clearedGate : cyan;
+            for (int i = 0; i < encounterViews.Length; i++)
+            {
+                TrackEncounter encounter = route.Encounter(i);
+                EncounterView view = encounterViews[i];
+                switch (encounter.Kind)
+                {
+                    case EncounterKind.CargoSled:
+                        view.Root.localPosition = new Vector3(encounter.Side(elapsed), 0f, encounter.Position);
+                        break;
+                    case EncounterKind.SteamVent:
+                        bool active = encounter.Active(elapsed);
+                        view.Effect.gameObject.SetActive(active);
+                        view.Effect.localScale = new Vector3(1f, 0.95f + 0.13f * Mathf.Sin(elapsed * 11f), 1f);
+                        view.Lamp.sharedMaterial = active ? hazardRed : encounter.Warning(elapsed) ? amber : clearedGate;
+                        break;
+                    case EncounterKind.EnergyCell:
+                        view.Root.gameObject.SetActive(!flight.WasCollected(i));
+                        view.Effect.localRotation = Quaternion.Euler(0f, elapsed * 70f, 0f);
+                        view.Effect.localPosition = new Vector3(0f, 0.9f + 0.14f * Mathf.Sin(elapsed * 3.2f), 0f);
+                        break;
+                }
+            }
+        }
+
         public void Release()
         {
             foreach (Material material in materials)
@@ -136,6 +239,10 @@ namespace PolarRun
                 Box(track, "Shoulder", new Vector3(side * 5.51f, 0.01f, midpoint), new Vector3(1.0f, 0.14f, length), steel);
                 Box(track, "Continuous guide light", new Vector3(side * 4.98f, 0.09f, midpoint), new Vector3(0.046f, 0.028f, length), cyan);
                 Box(track, "Drain", new Vector3(side * 5.53f, 0.094f, midpoint), new Vector3(0.24f, 0.03f, length), frame);
+                Pipe(track, "Insulated service main", new Vector3(side * 5.78f, 0.97f, -15f),
+                    new Vector3(side * 5.78f, 0.97f, length - 16f), 0.115f, steel);
+                Pipe(track, "Secondary service main", new Vector3(side * 5.87f, 0.66f, -15f),
+                    new Vector3(side * 5.87f, 0.66f, length - 16f), 0.075f, grate);
             }
 
             for (int segment = 0; segment * 16f < length; segment++)
@@ -144,8 +251,9 @@ namespace PolarRun
                 Transform section = Group(track, "Tunnel section " + segment, new Vector3(0, 0, z));
                 BuildIce(section, segment);
                 bool station = segment < 3 || z > route.FinishDistance - 28f;
+                BuildServiceDetails(section, segment, station);
                 if (segment % 2 == 0 || station)
-                    BuildSupport(section, station ? amber : cyan);
+                    BuildSupport(section, station || route.Theme == RouteTheme.Airlock ? amber : cyan);
                 Box(section, "Deck seam", new Vector3(0, -0.002f, 5.4f), new Vector3(9.84f, 0.018f, 0.07f), frame);
                 for (int side = -1; side <= 1; side += 2)
                 {
@@ -169,11 +277,86 @@ namespace PolarRun
                     0.34f, 0.57f, steel);
                 Beam(section, "Rib shoulder", new Vector3(side * 5.55f, 4.3f, 0), new Vector3(side * 3.42f, 6.03f, 0),
                     0.38f, 0.57f, steel);
+                Beam(section, "Rib flange", new Vector3(side * 5.53f, 0.45f, -0.32f),
+                    new Vector3(side * 5.36f, 4.19f, -0.32f), 0.074f, 0.085f, steel);
+                Box(section, "Bracing socket", new Vector3(side * 5.53f, 4.27f, -0.01f), new Vector3(0.53f, 0.47f, 0.78f), frame);
                 Box(section, "Light housing", new Vector3(side * 5.37f, 2.54f, -0.055f), new Vector3(0.25f, 1.61f, 0.46f), frame);
                 Box(section, "Rib light", new Vector3(side * 5.36f, 2.54f, -0.299f), new Vector3(0.077f, 1.3f, 0.032f), lamp);
             }
             Box(section, "Rib crown", new Vector3(0, 6.03f, 0), new Vector3(6.99f, 0.37f, 0.58f), frame);
+            for (int rail = -1; rail <= 1; rail += 2)
+            {
+                Box(section, "Crown equipment tray", new Vector3(rail * 2.24f, 5.75f, -0.08f), new Vector3(0.72f, 0.27f, 0.76f), steel);
+                Box(section, "Crown marker", new Vector3(rail * 2.24f, 5.72f, -0.47f), new Vector3(0.39f, 0.082f, 0.05f), lamp);
+            }
             Box(section, "Overhead strip", new Vector3(0, 5.80f, 0), new Vector3(2.55f, 0.058f, 0.17f), lamp);
+        }
+
+        private void BuildServiceDetails(Transform section, int segment, bool station)
+        {
+            Material light = station || route.Theme == RouteTheme.Airlock ? amber : cyan;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float x = side * 5.79f;
+                Box(section, "Conduit bracket", new Vector3(x, 0.63f, 4.5f), new Vector3(0.42f, 0.72f, 0.32f), frame);
+                Box(section, "Conduit collar", new Vector3(x, 0.97f, 4.5f), new Vector3(0.44f, 0.33f, 0.26f), steel);
+                Box(section, "Edge tread", new Vector3(side * 5.62f, 0.098f, 1.5f), new Vector3(0.78f, 0.027f, 3.7f), grate);
+                for (int slat = 0; slat < 5; slat++)
+                {
+                    Box(section, "Drain slot", new Vector3(side * 5.62f, 0.116f, 0.25f + slat * 0.55f),
+                        new Vector3(0.55f, 0.012f, 0.085f), frame);
+                }
+                if (segment % 4 == 1 || station)
+                {
+                    BuildEquipment(section, side, light);
+                }
+                else if (route.Theme == RouteTheme.Rift && segment % 2 == 0)
+                {
+                    BuildCrystalCluster(section, side, segment);
+                }
+            }
+        }
+
+        private void BuildEquipment(Transform section, int side, Material light)
+        {
+            var cabinet = Group(section, "Switchgear cabinet", new Vector3(side * 6.28f, 0f, 5.8f));
+            Box(cabinet, "Cabinet base", new Vector3(0f, 0.17f, 0f), new Vector3(1.34f, 0.34f, 1.52f), frame);
+            Box(cabinet, "Enclosure", new Vector3(0.12f * side, 1.07f, 0.11f), new Vector3(1.18f, 1.57f, 1.31f), steel);
+            Box(cabinet, "Recessed face", new Vector3(0.12f * side, 1.03f, -0.56f), new Vector3(1.0f, 1.32f, 0.09f), frame);
+            Box(cabinet, "Display", new Vector3(0.12f * side, 1.44f, -0.62f), new Vector3(0.77f, 0.23f, 0.045f), light);
+            for (int slat = 0; slat < 4; slat++)
+                Box(cabinet, "Vent louver", new Vector3(0.12f * side, 0.62f + slat * 0.105f, -0.63f), new Vector3(0.77f, 0.033f, 0.04f), steel);
+            Pipe(cabinet, "Collector feed", new Vector3(0f, 1.83f, 0.24f), new Vector3(0f, 2.47f, 0.24f), 0.105f, steel);
+            Pipe(cabinet, "Collector return", new Vector3(0f, 2.47f, 0.24f), new Vector3(side * 1.02f, 2.47f, 0.24f), 0.105f, steel);
+        }
+
+        private void BuildCrystalCluster(Transform section, int side, int segment)
+        {
+            Transform cluster = Group(section, "Россыпь ледяных кристаллов", new Vector3(side * 6.55f, -0.05f, 7.7f));
+            for (int shard = 0; shard < 5; shard++)
+            {
+                float height = 0.72f + 0.32f * ((segment * 3 + shard * 7) % 7);
+                Transform shape = Group(cluster, "Кристалл", new Vector3(side * (0.28f * shard - 0.43f), 0.17f, 0.39f * (shard - 2)));
+                shape.localRotation = Quaternion.Euler(8f * (shard - 2), 30f * shard, side * (19f - shard * 7f));
+                shape.localScale = new Vector3(0.7f + shard * 0.055f, height, 0.8f);
+                shape.gameObject.AddComponent<MeshFilter>().sharedMesh = crystalMesh;
+                Configure(shape.gameObject.AddComponent<MeshRenderer>(), shard % 2 == 0 ? crystal : paleIce);
+            }
+        }
+
+        private void BuildArrival(Transform dock, Material signal)
+        {
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float x = side * 5.57f;
+                Pipe(dock, "Airlock piston", new Vector3(x, 0.48f, 1.04f), new Vector3(x, 4.44f, 1.04f), 0.21f, steel);
+                for (int i = 0; i < 3; i++)
+                    Box(dock, "Interlock status", new Vector3(side * (4.38f + i * 0.34f), 3.42f, 11.75f), new Vector3(0.20f, 0.17f, 0.06f), signal);
+                Box(dock, "Outer door track", new Vector3(side * 1.31f, 2.44f, 11.80f), new Vector3(0.14f, 4.78f, 0.09f), frame);
+                Box(dock, "Shielded actuator", new Vector3(side * 3.15f, 3.2f, 11.73f), new Vector3(1.08f, 0.28f, 0.12f), frame);
+            }
+            for (int slat = 0; slat < 4; slat++)
+                Box(dock, "Pressure door reinforcement", new Vector3(0f, 0.64f + slat * 1.18f, 11.83f), new Vector3(8.65f, 0.13f, 0.085f), frame);
         }
 
         private void BuildIce(Transform section, int segment)
@@ -239,6 +422,10 @@ namespace PolarRun
             float edge = route.GateTolerance + 0.17f;
             for (int side = -1; side <= 1; side += 2)
             {
+                Box(gate, "Scanner side electronics", new Vector3(side * (edge + 0.15f), 1.09f, 0.13f),
+                    new Vector3(0.37f, 1.03f, 0.59f), frame);
+                Box(gate, "Scanner foot marker", new Vector3(side * (edge + 0.11f), 0.28f, -0.35f),
+                    new Vector3(0.17f, 0.13f, 0.08f), amber);
                 Box(gate, "Gate foundation", new Vector3(side * edge, 0.15f, 0), new Vector3(0.49f, 0.3f, 0.82f), frame);
                 Box(gate, "Scanner column", new Vector3(side * edge, 1.42f, 0), new Vector3(0.31f, 2.84f, 0.43f), steel);
             }
@@ -266,6 +453,59 @@ namespace PolarRun
                     new Vector3(2.36f, 0.020f, 0.095f), iceHazardEdge, Quaternion.Euler(0, 11f, 0));
         }
 
+        private EncounterView AddEncounter(TrackEncounter encounter)
+        {
+            Transform root = Group(track, encounter.Kind.ToString(), new Vector3(encounter.Side(0f), 0f, encounter.Position));
+            switch (encounter.Kind)
+            {
+                case EncounterKind.IceBlock:
+                    Box(root, "Broken ice slab", new Vector3(-0.41f, 0.63f, 0.12f), new Vector3(1.37f, 1.16f, 1.75f), paleIce,
+                        Quaternion.Euler(12f, -23f, 24f));
+                    Box(root, "Ice fragment", new Vector3(0.61f, 0.44f, 0.2f), new Vector3(1.07f, 0.95f, 1.28f), frost,
+                        Quaternion.Euler(23f, 29f, -25f));
+                    Box(root, "Warning rail", new Vector3(0f, 0.16f, -0.93f), new Vector3(2.64f, 0.13f, 0.19f), amber);
+                    Label(root, "ЗАВАЛ", new Vector3(0f, 1.61f, -0.64f), 0.049f, new Color32(255, 216, 152, 255));
+                    return new EncounterView(root);
+                case EncounterKind.CargoSled:
+                    Box(track, "Sled rail", new Vector3(0f, 0.022f, encounter.Position), new Vector3(9.4f, 0.034f, 0.19f), amber);
+                    Transform chassis = Group(root, "Sled chassis", new Vector3(0f, 0.39f, 0f));
+                    chassis.gameObject.AddComponent<MeshFilter>().sharedMesh = sledMesh;
+                    Configure(chassis.gameObject.AddComponent<MeshRenderer>(), steel);
+                    for (int runner = -1; runner <= 1; runner += 2)
+                    {
+                        Box(chassis, "Suspension runner", new Vector3(runner * 1.06f, -0.19f, 0f), new Vector3(0.31f, 0.24f, 1.59f), frame);
+                        Box(chassis, "Clearance light", new Vector3(runner * 0.71f, -0.05f, -0.84f), new Vector3(0.34f, 0.10f, 0.06f), cyan);
+                        Box(root, "Container latch", new Vector3(runner * 1.08f, 1.02f, -0.58f), new Vector3(0.15f, 0.40f, 0.07f), grate);
+                    }
+                    Box(root, "Cargo container", new Vector3(0f, 0.88f, 0.11f), new Vector3(2.36f, 0.94f, 1.3f), steel);
+                    for (int x = -1; x <= 1; x++)
+                        Box(root, "Hazard stripe", new Vector3(x * 0.82f, 0.72f, -0.56f), new Vector3(0.26f, 0.42f, 0.08f), amber,
+                            Quaternion.Euler(0f, 0f, 22f));
+                    Box(root, "Beacon", new Vector3(0f, 1.47f, 0.12f), new Vector3(0.38f, 0.19f, 0.34f), hazardRed);
+                    Label(root, "ТЕЛЕЖКА", new Vector3(0f, 1.77f, -0.53f), 0.048f, new Color32(255, 216, 152, 255));
+                    return new EncounterView(root);
+                case EncounterKind.SteamVent:
+                    Box(root, "Vent grate", new Vector3(0f, 0.055f, 0f), new Vector3(2.65f, 0.09f, 1.5f), frame);
+                    for (int x = -2; x <= 2; x++)
+                        Box(root, "Grate slat", new Vector3(x * 0.47f, 0.104f, 0f), new Vector3(0.13f, 0.026f, 1.33f), steel);
+                    Box(root, "Vent signal support", new Vector3(1.2f, 1.01f, -0.65f), new Vector3(0.14f, 2.0f, 0.13f), steel);
+                    Renderer lamp = Box(root, "Vent signal", new Vector3(1.2f, 2.05f, -0.65f), new Vector3(0.32f, 0.31f, 0.25f), clearedGate);
+                    Transform steam = Group(root, "Steam", Vector3.zero);
+                    for (int veil = 0; veil < 3; veil++)
+                        SteamVeil(steam, veil);
+                    Label(root, "ПАР", new Vector3(0.78f, 2.48f, -0.69f), 0.049f, new Color32(255, 216, 152, 255));
+                    return new EncounterView(root, steam, lamp);
+                default:
+                    Transform cell = Group(root, "Energy cell", new Vector3(0f, 0.91f, 0f));
+                    Box(cell, "Cell body", Vector3.zero, new Vector3(0.78f, 0.78f, 0.78f), clearedGate, Quaternion.Euler(21f, 27f, 45f));
+                    Box(cell, "Cell casing", Vector3.zero, new Vector3(0.93f, 0.24f, 0.93f), steel, Quaternion.Euler(21f, 27f, 45f));
+                    Box(root, "Pickup marker", new Vector3(0f, 0.032f, 0f), new Vector3(1.68f, 0.037f, 1.68f), clearedGate,
+                        Quaternion.Euler(0f, 45f, 0f));
+                    Label(root, "ЗАРЯД", new Vector3(0f, 1.62f, -0.29f), 0.042f, new Color32(149, 255, 197, 255));
+                    return new EncounterView(root, cell);
+            }
+        }
+
         private void BuildFinish()
         {
             Transform dock = Group(track, "Sample unloading airlock", new Vector3(0, 0, route.FinishDistance));
@@ -275,6 +515,7 @@ namespace PolarRun
             Box(dock, "Amber header", new Vector3(0, 4.04f, -0.49f), new Vector3(11.3f, 0.085f, 0.065f), amber);
             Box(dock, "Inner pressure door", new Vector3(0, 2.8f, 12.5f), new Vector3(12.5f, 5.6f, 1.1f), frame);
             Box(dock, "Door inset", new Vector3(0, 2.45f, 11.91f), new Vector3(8.7f, 4.9f, 0.18f), steel);
+            BuildArrival(dock, amber);
             Label(dock, "ВЫГРУЗКА ОБРАЗЦА", new Vector3(0, 4.47f, -0.5f), 0.082f, new Color32(255, 225, 176, 255));
             Label(dock, "К-17", new Vector3(0, 2.94f, 11.79f), 0.19f, new Color32(133, 188, 201, 255));
             for (int side = -1; side <= 1; side += 2)
@@ -293,6 +534,8 @@ namespace PolarRun
             var material = new Material(shader) { color = color, enableInstancing = true };
             material.SetFloat("_Emission", emission);
             material.SetFloat("_Ice", ice);
+            material.SetTexture("_IceMap", iceMap);
+            material.SetTexture("_MetalMap", metalMap);
             materials.Add(material);
             return material;
         }
@@ -334,6 +577,30 @@ namespace PolarRun
             Vector3 direction = to - from;
             Box(parent, name, (from + to) * 0.5f, new Vector3(width, direction.magnitude, depth), material,
                 Quaternion.FromToRotation(Vector3.up, direction));
+        }
+
+        private void SteamVeil(Transform parent, int veil)
+        {
+            GameObject plane = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Object.Destroy(plane.GetComponent<Collider>());
+            plane.name = "Steam veil";
+            plane.transform.SetParent(parent, false);
+            plane.transform.localPosition = new Vector3(0f, 1.34f, 0f);
+            plane.transform.localRotation = Quaternion.Euler(0f, veil * 60f, 0f);
+            plane.transform.localScale = new Vector3(2.55f, 2.66f, 1f);
+            Configure(plane.GetComponent<Renderer>(), steamLight);
+        }
+
+        private static void Pipe(Transform parent, string name, Vector3 start, Vector3 end, float radius, Material material)
+        {
+            GameObject pipe = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Object.Destroy(pipe.GetComponent<Collider>());
+            pipe.name = name;
+            pipe.transform.SetParent(parent, false);
+            pipe.transform.localPosition = (start + end) * 0.5f;
+            pipe.transform.localRotation = Quaternion.FromToRotation(Vector3.up, end - start);
+            pipe.transform.localScale = new Vector3(radius * 2f, (end - start).magnitude * 0.5f, radius * 2f);
+            Configure(pipe.GetComponent<Renderer>(), material);
         }
 
         private static void Label(Transform parent, string text, Vector3 position, float size, Color color)

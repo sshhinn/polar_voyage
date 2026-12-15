@@ -11,12 +11,22 @@ namespace PolarRun
         public const float TimeLimit = 45f;
         public const float LaneWidth = 3.2f;
         public const int GateCount = 8;
+        public const int MaxHull = 3;
+        public const int MaxCharges = 2;
+        public const float ShieldDuration = 3f;
         private const float CruiseSpeed = 15f;
         private const float IceSlowdown = 2.2f;
         private const float IceTolerance = 1.2f;
+        private const float ImpactSlowdown = 1.6f;
+        private const float NoticeDuration = 1.35f;
 
         private readonly GateResult[] results = new GateResult[GateCount];
+        private bool[] collected = new bool[FlightRoute.At(0).EncounterCount];
         private float iceTime;
+        private float impactUntil;
+        private float shieldUntil;
+        private float feedbackUntil;
+        private FlightFeedback feedback;
 
         public FlightPhase Phase { get; private set; }
         public float Position { get; private set; }
@@ -31,11 +41,21 @@ namespace PolarRun
         public int Sector { get; private set; }
         public int NextIce { get; private set; }
         public int IceHits { get; private set; }
+        public int NextEncounter { get; private set; }
+        public int Hull { get; private set; } = MaxHull;
+        public int Charges { get; private set; } = 1;
+        public int CellsCollected { get; private set; }
+        public int BlockedHits { get; private set; }
+        public float Elapsed => TimeLimit - TimeLeft;
+        public float ShieldTime => Math.Max(0f, shieldUntil - Elapsed);
+        public FlightFeedback Feedback => Elapsed < feedbackUntil ? feedback : FlightFeedback.None;
+        public int FeedbackVersion { get; private set; }
+        public bool WasCollected(int index) => collected[index];
         public bool OnIce => iceTime > 0f;
         public FlightRoute Route => FlightRoute.At(Sector);
         public bool LastSector => Sector == FlightRoute.Count - 1;
         public bool ReachedDock => Position >= Route.FinishDistance;
-        public bool Delivered => Phase == FlightPhase.Complete && ReachedDock && GatesCleared >= RequiredGates;
+        public bool Delivered => Phase == FlightPhase.Complete && ReachedDock && Hull > 0 && GatesCleared >= RequiredGates;
         public bool HasNextGate => NextGate < GateCount;
         public float NextDistance => (HasNextGate ? Route.GateZ(NextGate) : Route.FinishDistance) - Position;
         public GateResult Result(int index) => results[index];
@@ -73,9 +93,26 @@ namespace PolarRun
         private void Reset()
         {
             Array.Clear(results, 0, results.Length);
+            if (collected.Length == Route.EncounterCount)
+                Array.Clear(collected, 0, collected.Length);
+            else
+                collected = new bool[Route.EncounterCount];
+            Hull = MaxHull;
+            Charges = 1;
+            NextEncounter = CellsCollected = BlockedHits = 0;
+            impactUntil = shieldUntil = feedbackUntil = 0f;
             Position = Side = Speed = Pitch = Roll = iceTime = 0f;
             Lane = GatesCleared = NextGate = NextIce = IceHits = 0;
             TimeLeft = TimeLimit;
+        }
+
+        public void ActivateShield()
+        {
+            if (Phase != FlightPhase.Flying || Charges == 0 || ShieldTime > 0f)
+                return;
+            Charges--;
+            shieldUntil = Elapsed + ShieldDuration;
+            Signal(FlightFeedback.ShieldActivated, Elapsed);
         }
 
         public void SetPaused(bool paused)
@@ -110,16 +147,20 @@ namespace PolarRun
 
         private void Advance(float dt, int throttle)
         {
+            float previousElapsed = Elapsed;
             float previousPosition = Position;
             float previousSide = Side;
             float previousSpeed = Speed;
             iceTime = Math.Max(0f, iceTime - dt);
-            float targetSpeed = OnIce ? 8f : CruiseSpeed + (throttle > 0 ? 8f : throttle < 0 ? -5f : 0f);
+            float targetSpeed = OnIce || previousElapsed < impactUntil ? 8f : CruiseSpeed + (throttle > 0 ? 8f : throttle < 0 ? -5f : 0f);
             Speed = MoveTowards(Speed, targetSpeed, (targetSpeed < Speed ? 11f : 8f) * dt);
             Side = MoveTowards(Side, Lane * LaneWidth, 6.5f * dt);
             float travel = (previousSpeed + Speed) * 0.5f * dt;
-            Position = Math.Min(Route.FinishDistance, Position + travel);
-            float usedTime = ReachedDock ? (Route.FinishDistance - previousPosition) / travel * dt : dt;
+            float end = Math.Min(Route.FinishDistance, Position + travel);
+            // Evaluate lateral position, obstacle phase and shield at their actual crossing time.
+            end = ResolveEncounters(previousPosition, previousSide, previousElapsed, end, travel, dt);
+            Position = end;
+            float usedTime = travel > 0f && (ReachedDock || Hull == 0) ? (Position - previousPosition) / travel * dt : dt;
             TimeLeft = Math.Max(0f, TimeLeft - usedTime);
 
             while (NextGate < GateCount && Route.GateZ(NextGate) <= Position)
@@ -141,6 +182,8 @@ namespace PolarRun
                 {
                     iceTime = IceSlowdown;
                     IceHits++;
+                    if (Feedback != FlightFeedback.Impact && Feedback != FlightFeedback.ShieldBlocked)
+                        Signal(FlightFeedback.Ice, Elapsed);
                 }
             }
 
@@ -149,12 +192,58 @@ namespace PolarRun
             Pitch = MoveTowards(Pitch, Math.Max(-9f, Math.Min(9f, -acceleration)), 40f * dt);
             Roll = MoveTowards(Roll, Math.Max(-12f, Math.Min(12f, -sideSpeed * 1.8f)), 48f * dt);
 
-            if (ReachedDock || TimeLeft <= 0f)
+            if (Hull == 0 || ReachedDock || TimeLeft <= 0f)
             {
                 Phase = FlightPhase.Complete;
                 Speed = 0f;
                 Pitch = Roll = 0f;
             }
+        }
+
+        private float ResolveEncounters(float previousPosition, float previousSide, float previousElapsed,
+            float end, float travel, float dt)
+        {
+            while (NextEncounter < Route.EncounterCount && Route.Encounter(NextEncounter).Position <= end)
+            {
+                int index = NextEncounter++;
+                TrackEncounter encounter = Route.Encounter(index);
+                float fraction = (encounter.Position - previousPosition) / travel;
+                float crossingTime = previousElapsed + dt * fraction;
+                float crossingSide = previousSide + (Side - previousSide) * fraction;
+                if (!encounter.Intersects(crossingTime, crossingSide))
+                    continue;
+                if (encounter.Kind == EncounterKind.EnergyCell)
+                {
+                    collected[index] = true;
+                    CellsCollected++;
+                    Charges = Math.Min(MaxCharges, Charges + 1);
+                    Signal(FlightFeedback.CellCollected, crossingTime);
+                }
+                else if (crossingTime < shieldUntil)
+                {
+                    BlockedHits++;
+                    Signal(FlightFeedback.ShieldBlocked, crossingTime);
+                }
+                else
+                {
+                    Hull--;
+                    impactUntil = crossingTime + ImpactSlowdown;
+                    Signal(FlightFeedback.Impact, crossingTime);
+                    if (Hull == 0)
+                    {
+                        Side = crossingSide;
+                        return encounter.Position;
+                    }
+                }
+            }
+            return end;
+        }
+
+        private void Signal(FlightFeedback item, float elapsed)
+        {
+            feedback = item;
+            feedbackUntil = elapsed + NoticeDuration;
+            FeedbackVersion++;
         }
 
         private static float MoveTowards(float value, float target, float maxDelta)

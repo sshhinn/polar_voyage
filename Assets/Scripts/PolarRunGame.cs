@@ -30,6 +30,7 @@ namespace PolarRun
         private int stickDirection;
         private bool xrStartHeld;
         private bool xrPauseHeld;
+        private bool xrShieldHeld;
         private bool muted;
         private bool xrActive;
         private bool xrCalibrated;
@@ -65,6 +66,7 @@ namespace PolarRun
             hud = new FlightHud(cueColor);
             gameObject.AddComponent<SeatedXr>();
             view.RefreshGates(flight);
+            view.RefreshEncounters(flight);
         }
 
         private void OnEnable() => Application.onBeforeRender += ApplyHeadPose;
@@ -72,14 +74,15 @@ namespace PolarRun
         private void Update()
         {
             UpdateXrState();
+            int previousFeedback = flight.FeedbackVersion;
             ReadControls(out int throttle);
             int previousGate = flight.NextGate;
-            int previousIceHits = flight.IceHits;
             float previousTime = flight.TimeLeft;
             FlightPhase previousPhase = flight.Phase;
             flight.Tick(Time.unscaledDeltaTime, throttle);
             cockpit.localPosition = new Vector3(flight.Side, 0f, flight.Position);
             view.RefreshGates(flight);
+            view.RefreshEncounters(flight);
             flightAudio.Update(flight, muted);
 
             if (previousGate != flight.NextGate)
@@ -87,8 +90,8 @@ namespace PolarRun
                 gateNoticeUntil = Time.unscaledTime + 1.25f;
                 flightAudio.Gate(flight.Result(flight.NextGate - 1) == GateResult.Cleared);
             }
-            if (previousIceHits != flight.IceHits)
-                flightAudio.Warning();
+            if (previousFeedback != flight.FeedbackVersion)
+                flightAudio.Encounter(flight.Feedback);
             if (previousPhase == FlightPhase.Flying && flight.Phase == FlightPhase.Complete)
             {
                 NeutralMotion();
@@ -112,6 +115,8 @@ namespace PolarRun
                 Pressed(rightHand, CommonUsages.triggerButton);
             bool secondary = Pressed(rightHand, CommonUsages.secondaryButton) || Pressed(leftHand, CommonUsages.secondaryButton) ||
                 Pressed(leftHand, CommonUsages.menuButton);
+            bool xrShield = Pressed(leftHand, CommonUsages.triggerButton);
+            bool shield = xrShield && !xrShieldHeld;
             bool start = primary && !xrStartHeld;
             bool pause = secondary && !xrPauseHeld;
             bool restart;
@@ -128,6 +133,7 @@ namespace PolarRun
             Gamepad gamepad = Gamepad.current;
             start |= keyboard?.spaceKey.wasPressedThisFrame == true || gamepad?.buttonSouth.wasPressedThisFrame == true;
             pause |= keyboard?.escapeKey.wasPressedThisFrame == true || gamepad?.startButton.wasPressedThisFrame == true;
+            shield |= keyboard?.eKey.wasPressedThisFrame == true || gamepad?.buttonWest.wasPressedThisFrame == true;
             restart = keyboard?.rKey.wasPressedThisFrame == true;
             mute = keyboard?.mKey.wasPressedThisFrame == true;
             recenter = keyboard?.cKey.wasPressedThisFrame == true;
@@ -140,6 +146,7 @@ namespace PolarRun
 #else
             start |= Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.JoystickButton0);
             pause |= Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.JoystickButton7);
+            shield |= Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.JoystickButton2);
             restart = Input.GetKeyDown(KeyCode.R);
             mute = Input.GetKeyDown(KeyCode.M);
             recenter = Input.GetKeyDown(KeyCode.C);
@@ -152,6 +159,7 @@ namespace PolarRun
 #endif
             xrStartHeld = primary;
             xrPauseHeld = secondary;
+            xrShieldHeld = xrShield;
 
             if (start)
                 PrimaryAction();
@@ -162,6 +170,8 @@ namespace PolarRun
                 NeutralMotion();
                 StartRun();
             }
+            if (shield)
+                flight.ActivateShield();
             if (mute)
                 muted = !muted;
             if (recenter)
@@ -378,7 +388,7 @@ namespace PolarRun
         private void UpdateCockpitPanel()
         {
             string action = FlightText.DisplayMessage(flight, Time.unscaledTime < gateNoticeUntil);
-            panel.text = $"{action}\n{Mathf.CeilToInt(flight.TimeLeft):00} с   /   {flight.GatesCleared}/8   /   {(flight.Phase == FlightPhase.Flying ? flight.Speed : 0):0} м/с   /   {linkNote}";
+            panel.text = $"{action}\n{Mathf.CeilToInt(flight.TimeLeft):00} с   /   {flight.GatesCleared}/8   /   {(flight.Phase == FlightPhase.Flying ? flight.Speed : 0):0} м/с   /   КОРПУС {flight.Hull}/{FlightModel.MaxHull}   /   {FlightText.ShieldStatus(flight)}";
         }
 
         private void OnGUI()

@@ -171,6 +171,20 @@ namespace PolarRun
             }
         }
 
+        public void BuildVisorFrame(Transform visor)
+        {
+            Material back = Coat(8, 24, 37);
+            Box(visor, "Visor backing", new Vector3(0, 0, 0.024f), new Vector3(1.59f, 0.31f, 0.037f), back);
+            Box(visor, "Visor telemetry rail", new Vector3(0, -0.07f, 0.003f), new Vector3(1.42f, 0.006f, 0.005f), steel);
+            Box(visor, "Visor status edge", new Vector3(0.24f, 0.151f, 0.003f), new Vector3(0.98f, 0.009f, 0.004f), cyan);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Box(visor, "Visor corner", new Vector3(side * 0.72f, -0.143f, 0.005f), new Vector3(0.12f, 0.013f, 0.008f), cyan);
+                Box(visor, "Visor clamp", new Vector3(side * 0.79f, 0f, 0.012f), new Vector3(0.048f, 0.236f, 0.045f), frame,
+                    Quaternion.Euler(0, 0, side * 11f));
+            }
+        }
+
         public void RefreshGates(FlightModel flight)
         {
             if (displayedNextGate == flight.NextGate)

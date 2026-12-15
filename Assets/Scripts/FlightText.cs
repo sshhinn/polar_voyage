@@ -1,5 +1,19 @@
 namespace PolarRun
 {
+    public readonly struct VisorReadout
+    {
+        public readonly string Heading, Message, Telemetry;
+        public readonly bool Caution;
+
+        public VisorReadout(string heading, string message, string telemetry, bool caution)
+        {
+            Heading = heading;
+            Message = message;
+            Telemetry = telemetry;
+            Caution = caution;
+        }
+    }
+
     public static class FlightText
     {
         public static string Lane(int lane) => lane < 0 ? "СЛЕВА" : lane > 0 ? "СПРАВА" : "ПО ЦЕНТРУ";
@@ -73,23 +87,35 @@ namespace PolarRun
             return distance <= 35f ? $"НАЛЕДЬ {Lane(patch.Lane)}  /  {System.Math.Ceiling(distance):0} м" : string.Empty;
         }
 
-        public static string DisplayMessage(FlightModel flight, bool showGateNotice)
+        public static VisorReadout Visor(FlightModel flight, bool showGateNotice)
         {
-            if (flight.Phase != FlightPhase.Flying)
+            bool flying = flight.Phase == FlightPhase.Flying;
+            string heading = flying ? $"{Target(flight)}   /   {System.Math.Ceiling(flight.NextDistance):0} м" : Title(flight);
+            string notice;
+            bool caution;
+            if (flying)
             {
-                string extra = flight.Phase == FlightPhase.Ready ? " / 6 ИЗ 8 ВОРОТ ЗА 45 С" : string.Empty;
-                string hint = flight.Phase == FlightPhase.Ready ? "\nЩИТ — E ИЛИ ЛЕВЫЙ КУРОК" : string.Empty;
-                return $"{Title(flight)}{extra}\n{Action(flight)} — A или ПРОБЕЛ{hint}";
+                notice = Feedback(flight);
+                caution = flight.Feedback == FlightFeedback.Impact || flight.Feedback == FlightFeedback.Ice;
+                if (notice.Length == 0)
+                {
+                    notice = TrackNotice(flight);
+                    caution = notice.Length > 0;
+                }
+                if (notice.Length == 0 && showGateNotice && flight.NextGate > 0)
+                {
+                    caution = flight.Result(flight.NextGate - 1) != GateResult.Cleared;
+                    notice = caution ? "ВОРОТА ПРОПУЩЕНЫ" : "ВОРОТА ПРОЙДЕНЫ";
+                }
             }
-            string action = $"{Target(flight)}  /  {System.Math.Ceiling(flight.NextDistance):0} м";
-            string notice = Feedback(flight);
-            if (notice.Length == 0)
-                notice = TrackNotice(flight);
-            if (notice.Length > 0)
-                return action + "\n" + notice;
-            if (showGateNotice && flight.NextGate > 0)
-                return action + (flight.Result(flight.NextGate - 1) == GateResult.Cleared ? "\nВОРОТА ПРОЙДЕНЫ" : "\nВОРОТА ПРОПУЩЕНЫ");
-            return action;
+            else
+            {
+                notice = $"A / ПРОБЕЛ   ·   {Action(flight)}";
+                caution = flight.Phase == FlightPhase.Paused || flight.Phase == FlightPhase.Complete && !flight.Delivered;
+            }
+            float speed = flying ? flight.Speed : 0f;
+            string telemetry = $"{System.Math.Ceiling(flight.TimeLeft):00} с · {speed:0} м/с · {flight.GatesCleared}/{FlightModel.GateCount} ВОРОТ · КОРПУС {flight.Hull}/{FlightModel.MaxHull} · {ShieldStatus(flight)}";
+            return new VisorReadout(heading, notice, telemetry, caution);
         }
     }
 }

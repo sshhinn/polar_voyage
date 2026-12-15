@@ -14,6 +14,7 @@ namespace PolarRun
         public const int MaxHull = 3;
         public const int MaxCharges = 2;
         public const float ShieldDuration = 3f;
+        public const float MaxSpeed = 23f;
         private const float CruiseSpeed = 15f;
         private const float IceSlowdown = 2.2f;
         private const float IceTolerance = 1.2f;
@@ -152,7 +153,7 @@ namespace PolarRun
             float previousSide = Side;
             float previousSpeed = Speed;
             iceTime = Math.Max(0f, iceTime - dt);
-            float targetSpeed = OnIce || previousElapsed < impactUntil ? 8f : CruiseSpeed + (throttle > 0 ? 8f : throttle < 0 ? -5f : 0f);
+            float targetSpeed = OnIce || previousElapsed < impactUntil ? 8f : throttle > 0 ? MaxSpeed : throttle < 0 ? 10f : CruiseSpeed;
             Speed = MoveTowards(Speed, targetSpeed, (targetSpeed < Speed ? 11f : 8f) * dt);
             Side = MoveTowards(Side, Lane * LaneWidth, 6.5f * dt);
             float travel = (previousSpeed + Speed) * 0.5f * dt;

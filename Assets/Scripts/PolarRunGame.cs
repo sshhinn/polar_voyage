@@ -25,7 +25,10 @@ namespace PolarRun
         private TrackView view;
         private FlightAudio flightAudio;
         private FlightHud hud;
-        private TextMesh panel;
+        private Transform panel;
+        private TextMesh visorHeading;
+        private TextMesh visorNotice;
+        private TextMesh visorTelemetry;
         private double nextSignal;
         private int stickDirection;
         private bool xrStartHeld;
@@ -304,6 +307,7 @@ namespace PolarRun
         {
             flightAudio?.Release();
             view?.Release();
+            hud?.Release();
         }
 
         private void ToggleEmulator()
@@ -368,27 +372,47 @@ namespace PolarRun
             Debug.LogWarning("FutuRift UDP: " + error.Message, this);
         }
 
-        private TextMesh MakeCockpitPanel()
+        private Transform MakeCockpitPanel()
         {
             var instrument = new GameObject("Stereoscopic flight display");
             instrument.transform.SetParent(cockpit, false);
-            instrument.transform.localPosition = new Vector3(0, 0.84f, 1.67f);
-            TextMesh display = instrument.AddComponent<TextMesh>();
-            display.font = Resources.Load<Font>("Fonts/PT_Sans-Web-Bold");
-            display.GetComponent<MeshRenderer>().sharedMaterial = display.font.material;
-            display.fontSize = 84;
-            display.characterSize = 0.012f;
-            display.anchor = TextAnchor.MiddleCenter;
-            display.alignment = TextAlignment.Center;
-            display.color = new Color32(193, 247, 253, 255);
+            instrument.transform.localPosition = new Vector3(0, 0.83f, 1.63f);
+            view.BuildVisorFrame(instrument.transform);
+            Font bold = Resources.Load<Font>("Fonts/PT_Sans-Web-Bold");
+            Font digits = Resources.Load<Font>("Fonts/IBMPlexMono-SemiBold");
+            visorHeading = AddVisorText(instrument.transform, "Heading", bold, 0.092f, 0.015f, new Color32(226, 249, 253, 255));
+            visorNotice = AddVisorText(instrument.transform, "Advisory", bold, 0.012f, 0.0105f, cueColor);
+            visorTelemetry = AddVisorText(instrument.transform, "Telemetry", digits, -0.103f, 0.008f, new Color32(166, 213, 227, 255));
             instrument.SetActive(false);
-            return display;
+            return instrument.transform;
+        }
+
+        private static TextMesh AddVisorText(Transform root, string name, Font font, float y, float scale, Color color)
+        {
+            var text = new GameObject(name);
+            text.transform.SetParent(root, false);
+            text.transform.localPosition = new Vector3(0f, y, -0.012f);
+            TextMesh label = text.AddComponent<TextMesh>();
+            label.font = font;
+            text.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+            label.fontSize = 84;
+            label.characterSize = scale;
+            label.anchor = TextAnchor.MiddleCenter;
+            label.alignment = TextAlignment.Center;
+            label.color = color;
+            return label;
         }
 
         private void UpdateCockpitPanel()
         {
-            string action = FlightText.DisplayMessage(flight, Time.unscaledTime < gateNoticeUntil);
-            panel.text = $"{action}\n{Mathf.CeilToInt(flight.TimeLeft):00} с   /   {flight.GatesCleared}/8   /   {(flight.Phase == FlightPhase.Flying ? flight.Speed : 0):0} м/с   /   КОРПУС {flight.Hull}/{FlightModel.MaxHull}   /   {FlightText.ShieldStatus(flight)}";
+            VisorReadout data = FlightText.Visor(flight, Time.unscaledTime < gateNoticeUntil);
+            if (visorHeading.text != data.Heading)
+                visorHeading.text = data.Heading;
+            if (visorNotice.text != data.Message)
+                visorNotice.text = data.Message;
+            if (visorTelemetry.text != data.Telemetry)
+                visorTelemetry.text = data.Telemetry;
+            visorNotice.color = data.Caution ? new Color32(255, 190, 96, 255) : cueColor;
         }
 
         private void OnGUI()

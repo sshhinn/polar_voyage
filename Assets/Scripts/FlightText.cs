@@ -20,7 +20,9 @@ namespace PolarRun
             flight.ReachedDock ? "Недостаточно пройденных ворот" : "Шлюз закрылся";
         public static string Title(FlightModel flight) => flight.Phase switch
         {
-            FlightPhase.Ready => flight.Route.Name,
+            FlightPhase.Ready when flight.Launching => "ШЛЮЗ ОТКРЫВАЕТСЯ",
+            FlightPhase.Ready when flight.Locked => "ДОСТУП ЗАКРЫТ",
+            FlightPhase.Ready => $"МАРШРУТ  {flight.Sector + 1:00}   /   {flight.Route.FinishDistance:0} М",
             FlightPhase.Paused => "Рейс на паузе",
             FlightPhase.Complete when !flight.Delivered => "Рейс прерван",
             FlightPhase.Complete when flight.LastSector => "Образец доставлен",
@@ -29,6 +31,7 @@ namespace PolarRun
 
         public static string Action(FlightModel flight) => flight.Phase switch
         {
+            FlightPhase.Ready when flight.Locked => $"Сначала пройдите сектор {flight.Sector:00}",
             FlightPhase.Ready => "Начать рейс",
             FlightPhase.Paused => "Продолжить",
             FlightPhase.Complete when !flight.Delivered => "Повторить сектор",
@@ -113,9 +116,9 @@ namespace PolarRun
             }
             else
             {
-                notice = flight.Phase == FlightPhase.Ready ? flight.Route.Briefing :
+                notice = flight.Phase == FlightPhase.Ready ? (flight.Locked ? Action(flight) : flight.Route.Briefing) :
                     flight.Phase == FlightPhase.Complete && !flight.Delivered ? Failure(flight) : Action(flight);
-                caution = flight.Phase == FlightPhase.Paused || flight.Phase == FlightPhase.Complete && !flight.Delivered;
+                caution = flight.Locked || flight.Phase == FlightPhase.Paused || flight.Phase == FlightPhase.Complete && !flight.Delivered;
             }
             return new VisorReadout(heading, notice, caution);
         }

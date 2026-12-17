@@ -18,8 +18,9 @@ namespace PolarRun
         [SerializeField, Range(1024, 65535)] private int emulatorPort = 6065;
         [SerializeField] private bool invertChairPitch = false;
         [SerializeField] private bool invertChairRoll = false;
-        [SerializeField, Range(0f, 1f)] private float chairStrength = 0.75f;
+        [SerializeField, Range(0f, 1f)] private float chairStrength = 0.25f;
 
+        private const string ProgressKey = "PolarRun.CompletedSectors.v1";
         private const float EyeHeight = 1.25f;
         private readonly FlightModel flight = new FlightModel();
         private readonly TwoHandYoke yoke = new TwoHandYoke();
@@ -54,6 +55,7 @@ namespace PolarRun
 
         private void Awake()
         {
+            flight.LoadProgress(PlayerPrefs.GetInt(ProgressKey, 0));
             cockpit = new GameObject("Seated capsule").transform;
             cockpit.SetParent(transform, false);
             shell = Child(cockpit, "Cabin shell");
@@ -74,7 +76,7 @@ namespace PolarRun
             RenderSettings.fogEndDistance = 120f;
 
             view = new TrackView(transform, cueColor, flight.Route);
-            console = new CabinConsole(shell);
+            console = new CabinConsole(shell, transform);
             flightAudio = new FlightAudio(cockpit.gameObject);
             gameObject.AddComponent<SeatedXr>();
             view.RefreshGates(flight);
@@ -107,8 +109,11 @@ namespace PolarRun
             float previousTime = flight.TimeLeft;
             flight.Tick(Time.unscaledDeltaTime, throttle);
             cockpit.localPosition = new Vector3(flight.Side, 0f, flight.Position);
-            view.RefreshGates(flight);
-            view.RefreshEncounters(flight);
+            if (flight.Phase != FlightPhase.Ready || flight.Launching)
+            {
+                view.RefreshGates(flight);
+                view.RefreshEncounters(flight);
+            }
             flightAudio.Update(flight, muted);
 
             if (previousGate != flight.NextGate)
@@ -137,6 +142,11 @@ namespace PolarRun
                 if (!collision)
                     StopMotion();
                 flightAudio.Complete(flight.Delivered);
+                if (flight.Delivered)
+                {
+                    PlayerPrefs.SetInt(ProgressKey, flight.CompletedCount);
+                    PlayerPrefs.Save();
+                }
             }
             else if (flying && previousTime > 10f && flight.TimeLeft <= 10f)
             {
@@ -148,8 +158,8 @@ namespace PolarRun
             AnimateCabin();
             SendScheduledMotion();
             console.Update(flight, steerVisual, throttleVisual, xrActive && yoke.LeftGrip,
-                xrActive && yoke.RightGrip, xrActive, linkNote,
-                vest.Connected ? "СВЯЗЬ" : vestEnabled ? "—" : "ВЫКЛ", Time.unscaledTime < gateNoticeUntil);
+                xrActive && yoke.RightGrip, xrActive, muted, linkNote, chairStrength,
+                emulator.Enabled, vestEnabled, vest.Connected, Time.unscaledTime < gateNoticeUntil);
         }
 
         private void AnimateCabin()
@@ -159,7 +169,7 @@ namespace PolarRun
             Vector3 shake = Vector3.up * flight.Motion.Shake;
             shell.SetLocalPositionAndRotation(pivot - angle * pivot + shake, angle);
             // Preserve tracked head rotation, and limit artificial horizon motion with a headset.
-            float gain = xrActive ? (emulator.Enabled ? 0.28f : 0.42f) : 1f;
+            float gain = xrActive ? (emulator.Enabled ? 0f : 0.22f) : 1f;
             Quaternion eyeAngle = Quaternion.Euler(flight.Pitch * gain, 0f, flight.Roll * gain);
             eyeRig.SetLocalPositionAndRotation(pivot - eyeAngle * pivot + shake * gain, eyeAngle);
         }
@@ -179,13 +189,14 @@ namespace PolarRun
             rightHand = xrActive ? InputDevices.GetDeviceAtXRNode(XRNode.RightHand) : default;
             yoke.Update(leftHand, rightHand, seatedYaw);
             bool primary = Pressed(rightHand, CommonUsages.primaryButton) || Pressed(leftHand, CommonUsages.primaryButton);
-            bool trigger = Pressed(rightHand, CommonUsages.triggerButton);
+            bool trigger = Trigger(rightHand);
             bool secondary = Pressed(rightHand, CommonUsages.secondaryButton) || Pressed(leftHand, CommonUsages.secondaryButton) ||
                 Pressed(leftHand, CommonUsages.menuButton);
-            bool xrShield = Pressed(leftHand, CommonUsages.triggerButton);
+            bool xrShield = Trigger(leftHand);
             bool shield = xrShield && !xrShieldHeld;
             bool start = primary && !xrStartHeld;
             bool pause = secondary && !xrPauseHeld;
+            bool hangar;
             bool restart;
             bool mute;
             bool recenter;
@@ -204,6 +215,7 @@ namespace PolarRun
             start |= keyboard?.spaceKey.wasPressedThisFrame == true || gamepad?.buttonSouth.wasPressedThisFrame == true;
             pause |= keyboard?.escapeKey.wasPressedThisFrame == true || gamepad?.startButton.wasPressedThisFrame == true;
             shield |= keyboard?.eKey.wasPressedThisFrame == true || gamepad?.buttonWest.wasPressedThisFrame == true;
+            hangar = keyboard?.hKey.wasPressedThisFrame == true || gamepad?.buttonNorth.wasPressedThisFrame == true;
             restart = keyboard?.rKey.wasPressedThisFrame == true;
             mute = keyboard?.mKey.wasPressedThisFrame == true;
             recenter = keyboard?.cKey.wasPressedThisFrame == true;
@@ -221,6 +233,7 @@ namespace PolarRun
             start |= Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.JoystickButton0);
             pause |= Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.JoystickButton7);
             shield |= Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.JoystickButton2);
+            hangar = Input.GetKeyDown(KeyCode.H) || Input.GetKeyDown(KeyCode.JoystickButton3);
             restart = Input.GetKeyDown(KeyCode.R);
             mute = Input.GetKeyDown(KeyCode.M);
             recenter = Input.GetKeyDown(KeyCode.C);
@@ -237,9 +250,27 @@ namespace PolarRun
             bool triggerDown = trigger && !xrTriggerHeld;
             xrTriggerHeld = trigger;
             CabinAction action = ReadPointer(pointerPosition, pointerClick, triggerDown);
-            if (xrActive && !yoke.Held && triggerDown && action == CabinAction.None)
-                start |= flight.Phase != FlightPhase.Flying;
-            start |= action == CabinAction.Start;
+            link |= action == CabinAction.Chair;
+            toggleVest |= action == CabinAction.Vest;
+            restart |= action == CabinAction.Retry;
+            if (action == CabinAction.Power)
+                chairStrength = chairStrength >= 0.75f ? 0.25f : Mathf.Min(0.75f, chairStrength + 0.25f);
+            if (action == CabinAction.TestVest && vestEnabled)
+                vest.Pulse(0.22f, 0f, false);
+            if (action == CabinAction.Exit)
+            {
+                StopMotion();
+                Application.Quit();
+            }
+            if (triggerDown && action != CabinAction.None)
+                TwoHandYoke.Pulse(rightHand, 0.14f, 0.035f);
+            if (action == CabinAction.Start && flight.Phase == FlightPhase.Flying)
+                mute = true;
+            else
+                start |= action == CabinAction.Start || action == CabinAction.Depart;
+            left |= action == CabinAction.Previous;
+            right |= action == CabinAction.Next;
+            hangar |= action == CabinAction.Hangar;
             pause |= action == CabinAction.Pause;
             shield |= action == CabinAction.Shield;
             recenter |= action == CabinAction.Recenter;
@@ -247,9 +278,19 @@ namespace PolarRun
             xrPauseHeld = secondary;
             xrShieldHeld = xrShield;
 
-            if (start)
+            if (xrActive && (!hasXrPose || !TwoHandYoke.Tracked(leftHand) && !TwoHandYoke.Tracked(rightHand)))
             {
-                console.Press(CabinAction.Start);
+                start = restart = pause = false;
+                SetPaused(true);
+            }
+            if (hangar && (flight.Phase == FlightPhase.Paused || flight.Phase == FlightPhase.Complete))
+            {
+                StopMotion();
+                flight.ShowHangar();
+            }
+            else if (start)
+            {
+                console.Press(flight.Phase == FlightPhase.Ready ? CabinAction.Depart : CabinAction.Start);
                 PrimaryAction();
             }
             if (pause)
@@ -257,7 +298,7 @@ namespace PolarRun
                 console.Press(CabinAction.Pause);
                 SetPaused(flight.Phase != FlightPhase.Paused);
             }
-            if (restart)
+            if (restart && flight.Phase != FlightPhase.Ready)
             {
                 StopMotion();
                 StartRun();
@@ -267,7 +308,7 @@ namespace PolarRun
                 console.Press(CabinAction.Shield);
                 flight.ActivateShield();
             }
-            if (mute)
+            if (mute || action == CabinAction.Sound)
                 muted = !muted;
             if (recenter)
             {
@@ -292,11 +333,11 @@ namespace PolarRun
             float steer = yoke.Held ? yoke.Steer : Mathf.Abs(steerAxis.x) > 0.1f ? steerAxis.x : gamepadSteer;
             int direction = Mathf.Abs(steer) > 0.55f ? (int)Mathf.Sign(steer) : 0;
             if (left)
-                flight.ChangeLane(-1);
+                Steer(-1);
             else if (right)
-                flight.ChangeLane(1);
+                Steer(1);
             else if (direction != 0 && direction != stickDirection)
-                flight.ChangeLane(direction);
+                Steer(direction);
             if (Mathf.Abs(steer) < 0.32f || direction != 0)
                 stickDirection = direction;
 
@@ -316,10 +357,25 @@ namespace PolarRun
         {
             if (!xrActive)
                 return console.Point(pilotCamera.ScreenPointToRay(screenPosition), click, false);
-            if (xrCalibrated && !yoke.Held && TwoHandYoke.Tracked(rightHand) &&
+            if (hasXrPose && xrCalibrated && !yoke.Held && TwoHandYoke.Tracked(rightHand) &&
                 rightHand.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 position) &&
                 rightHand.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion orientation))
             {
+#if ENABLE_INPUT_SYSTEM
+                // OpenXR reports the grip and the pointing ray as distinct poses.
+                var controller = UnityEngine.InputSystem.XR.XRController.rightHand;
+                var aimPosition = controller?.TryGetChildControl<UnityEngine.InputSystem.Controls.Vector3Control>("pointerPosition");
+                var aimRotation = controller?.TryGetChildControl<UnityEngine.InputSystem.Controls.QuaternionControl>("pointerRotation");
+                if (aimPosition != null && aimRotation != null)
+                {
+                    Quaternion aim = aimRotation.ReadValue();
+                    if (Quaternion.Dot(aim, aim) > 0.9f)
+                    {
+                        position = aimPosition.ReadValue();
+                        orientation = aim;
+                    }
+                }
+#endif
                 Vector3 origin = eyeRig.TransformPoint(Vector3.up * EyeHeight + seatedYaw * (position - seatedOrigin));
                 Vector3 direction = eyeRig.TransformDirection(seatedYaw * (orientation * Vector3.forward));
                 return console.Point(new Ray(origin, direction), triggerDown, true);
@@ -328,14 +384,44 @@ namespace PolarRun
             return CabinAction.None;
         }
 
+        private static bool Trigger(InputDevice hand) =>
+            Pressed(hand, CommonUsages.triggerButton) ||
+            hand.TryGetFeatureValue(CommonUsages.trigger, out float value) && value >= 0.65f;
+
         private static bool Pressed(InputDevice device, InputFeatureUsage<bool> control) =>
             device.TryGetFeatureValue(control, out bool value) && value;
 
+        private void Steer(int direction)
+        {
+            if (flight.Phase == FlightPhase.Ready)
+            {
+                int previous = flight.Sector;
+                flight.SelectDoor(direction);
+                console.Press(direction < 0 ? CabinAction.Previous : CabinAction.Next);
+                if (previous != flight.Sector)
+                    flightAudio.Gate(!flight.Locked);
+            }
+            else
+                flight.ChangeLane(direction);
+        }
+
         private void PrimaryAction()
         {
+            if (flight.Phase == FlightPhase.Ready)
+            {
+                if (flight.Locked)
+                    flightAudio.Warning();
+                else if (!flight.Launching && (!xrActive || hasXrPose))
+                {
+                    view.SetRoute(flight.Route);
+                    flight.RequestLaunch();
+                    gateNoticeUntil = 0f;
+                    flightAudio.Launch();
+                }
+                return;
+            }
             FlightPhase previous = flight.Phase;
             flight.Primary();
-            view.SetRoute(flight.Route);
             if (previous != FlightPhase.Flying && flight.Phase == FlightPhase.Flying && previous != FlightPhase.Paused)
             {
                 gateNoticeUntil = 0f;
@@ -356,6 +442,7 @@ namespace PolarRun
             flight.SetPaused(paused);
             if (paused)
             {
+                console?.CancelConfirmation();
                 flight.Motion.CancelImpact();
                 yoke.Reset();
                 if (previous == FlightPhase.Flying || flight.Motion.Settling)
@@ -446,6 +533,7 @@ namespace PolarRun
 
         private void ToggleEmulator()
         {
+            console.CancelConfirmation();
             if (emulator.Enabled)
             {
                 NeutralMotion();

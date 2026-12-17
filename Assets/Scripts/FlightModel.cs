@@ -49,6 +49,12 @@ namespace PolarRun
         public int GatesCleared { get; private set; }
         public int NextGate { get; private set; }
         public int Sector { get; private set; }
+        public int CompletedCount { get; private set; }
+        public bool Locked => Sector > CompletedCount;
+        public float DoorPosition { get; private set; }
+        public float DoorOpening { get; private set; }
+        public bool Launching { get; private set; }
+        private float slideTime, slideFrom;
         public int NextIce { get; private set; }
         public int IceHits { get; private set; }
         public int NextEncounter { get; private set; }
@@ -70,8 +76,47 @@ namespace PolarRun
         public float NextDistance => (HasNextGate ? Route.GateZ(NextGate) : Route.FinishDistance) - Position;
         public GateResult Result(int index) => results[index];
 
+        public void LoadProgress(int completed)
+        {
+            if (Phase != FlightPhase.Ready || Launching)
+                return;
+            CompletedCount = completed >= 0 && completed <= FlightRoute.Count ? completed : 0;
+            Sector = Math.Min(CompletedCount, FlightRoute.Count - 1);
+            Reset();
+        }
+
+        public void SelectDoor(int direction)
+        {
+            if (Phase != FlightPhase.Ready || Launching)
+                return;
+            int target = Math.Max(0, Math.Min(FlightRoute.Count - 1, Sector + Math.Sign(direction)));
+            if (target == Sector)
+                return;
+            float from = DoorPosition;
+            Sector = target;
+            Reset();
+            DoorPosition = slideFrom = from;
+            slideTime = 0f;
+        }
+
+        public void ShowHangar()
+        {
+            if (Phase != FlightPhase.Paused && Phase != FlightPhase.Complete)
+                return;
+            Reset();
+            Phase = FlightPhase.Ready;
+        }
+
+        public void RequestLaunch()
+        {
+            if (Phase == FlightPhase.Ready && !Locked)
+                Launching = true;
+        }
+
         public void Start()
         {
+            if (Locked)
+                return;
             Reset();
             Phase = FlightPhase.Flying;
         }
@@ -102,6 +147,10 @@ namespace PolarRun
 
         private void Reset()
         {
+            Launching = false;
+            DoorOpening = 0f;
+            slideTime = 1f;
+            DoorPosition = slideFrom = Sector;
             Array.Clear(results, 0, results.Length);
             if (collected.Length == Route.EncounterCount)
                 Array.Clear(collected, 0, collected.Length);
@@ -129,6 +178,11 @@ namespace PolarRun
 
         public void SetPaused(bool paused)
         {
+            if (paused && Launching)
+            {
+                Launching = false;
+                DoorOpening = 0f;
+            }
             if (Phase == FlightPhase.Flying && paused)
             {
                 Phase = FlightPhase.Paused;
@@ -148,6 +202,24 @@ namespace PolarRun
 
         public void Tick(float deltaTime, int throttle)
         {
+            // The countdown and motion stay idle until the selected doors fully retract.
+            if (Phase == FlightPhase.Ready)
+            {
+                float dt = Math.Max(0f, Math.Min(deltaTime, 0.1f));
+                if (slideTime < 1f)
+                {
+                    slideTime = Math.Min(1f, slideTime + dt / 0.44f);
+                    float t = slideTime;
+                    DoorPosition = slideFrom + (Sector - slideFrom) * t * t * (3f - 2f * t);
+                }
+                else if (Launching)
+                {
+                    DoorOpening = Math.Min(1f, DoorOpening + dt / 0.85f);
+                    if (DoorOpening >= 1f)
+                        Start();
+                }
+                return;
+            }
             float duration = Math.Min(deltaTime, TimeLeft);
             float startSpeed = Speed;
             float startSide = Side;
@@ -213,6 +285,8 @@ namespace PolarRun
             if (Hull == 0 || ReachedDock || TimeLeft <= 0f)
             {
                 Phase = FlightPhase.Complete;
+                if (Delivered)
+                    CompletedCount = Math.Max(CompletedCount, Sector + 1);
                 Speed = 0f;
                 Acceleration = LateralSpeed = 0f;
             }

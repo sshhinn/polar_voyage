@@ -29,3 +29,8 @@
 *.zip
 .DS_Store
 Thumbs.db
+
+# Godot Windows player project
+/WindowsPlayer/.godot/
+!/WindowsPlayer/PolarRun.csproj
+!/WindowsPlayer/PolarRun.sln

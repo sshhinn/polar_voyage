@@ -43,6 +43,7 @@ namespace PolarRun
         private float flashTime;
         private CabinAction pending;
         private float confirmTime, testTime;
+        public string VestPreview { get; set; } = string.Empty;
         private bool sending;
         private bool playerOnline;
 
@@ -325,7 +326,7 @@ namespace PolarRun
             else if (pending == CabinAction.Exit)
                 data = new VisorReadout("ЗАВЕРШИТЬ ИГРУ?", "Для подтверждения нажмите ВЫХОД ещё раз", true);
             else if (testTime > 0f && (menu || canReturn))
-                data = new VisorReadout("ТЕСТ ЖИЛЕТА", connected ? "Слабый импульс отправлен в bHaptics Player" :
+                data = new VisorReadout("ТЕСТ ЖИЛЕТА", connected ? VestPreview :
                     vestOn ? "Нет связи с bHaptics Player" : "Нажмите ЖИЛЕТ для подключения", !connected);
             Set(heading, data.Heading);
             Set(notice, data.Message);
@@ -345,7 +346,7 @@ namespace PolarRun
                 {
                     CabinAction.Power => "СИЛА НАКЛОНА КРЕСЛА · 25 / 50 / 75 %",
                     CabinAction.Chair => chairOn ? "ОТКЛЮЧИТЬ КРЕСЛО" : "КРЕСЛО · ПОДТВЕРДИТЕ ДВОЙНЫМ НАЖАТИЕМ",
-                    CabinAction.TestVest => "ПРОБНЫЙ ИМПУЛЬС НА ЖИЛЕТ",
+                    CabinAction.TestVest => "СЛЕДУЮЩИЙ ИЗ СЕМИ ЭФФЕКТОВ",
                     CabinAction.Vest => vestOn ? "ОТКЛЮЧИТЬ ЖИЛЕТ" : "ПОДКЛЮЧИТЬ ЖИЛЕТ",
                     _ => summary
                 };

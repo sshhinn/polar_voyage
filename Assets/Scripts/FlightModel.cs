@@ -30,6 +30,8 @@ namespace PolarRun
         private float shieldUntil;
         private float feedbackUntil;
         private FlightFeedback feedback;
+        internal event Action<FlightFeedback> EncounterFeedback;
+        internal event Action GateCleared;
 
         public FlightPhase Phase { get; private set; }
         public float Position { get; private set; }
@@ -265,7 +267,10 @@ namespace PolarRun
                 bool cleared = Math.Abs(crossingSide - Route.GateX(NextGate)) <= Route.GateTolerance;
                 results[NextGate++] = cleared ? GateResult.Cleared : GateResult.Missed;
                 if (cleared)
+                {
                     GatesCleared++;
+                    GateCleared?.Invoke();
+                }
             }
 
             while (NextIce < Route.IceCount && Route.GetIce(NextIce).Position <= Position)
@@ -279,6 +284,8 @@ namespace PolarRun
                     IceHits++;
                     if (Feedback != FlightFeedback.Impact && Feedback != FlightFeedback.ShieldBlocked)
                         Signal(FlightFeedback.Ice, Elapsed);
+                    else
+                        EncounterFeedback?.Invoke(FlightFeedback.Ice);
                 }
             }
 
@@ -354,6 +361,7 @@ namespace PolarRun
             feedback = item;
             feedbackUntil = elapsed + NoticeDuration;
             FeedbackVersion++;
+            EncounterFeedback?.Invoke(item);
         }
 
         private static float MoveTowards(float value, float target, float maxDelta)

@@ -43,6 +43,7 @@ namespace PolarRun
         private bool xrTriggerHeld;
         private bool vestEnabled = true;
         private bool muted;
+        private int vestPreview;
         private bool xrActive;
         private bool xrCalibrated;
         private bool hasXrPose;
@@ -55,6 +56,8 @@ namespace PolarRun
 
         private void Awake()
         {
+            flight.EncounterFeedback += OnVestEncounter;
+            flight.GateCleared += OnVestGate;
             flight.LoadProgress(PlayerPrefs.GetInt(ProgressKey, 0));
             cockpit = new GameObject("Seated capsule").transform;
             cockpit.SetParent(transform, false);
@@ -174,13 +177,22 @@ namespace PolarRun
             eyeRig.SetLocalPositionAndRotation(pivot - eyeAngle * pivot + shake * gain, eyeAngle);
         }
 
+        private void OnVestEncounter(FlightFeedback feedback)
+        {
+            if (vestEnabled) vest.PlayEncounter(feedback, flight.ImpactStrength, flight.ImpactSide);
+        }
+
+        private void OnVestGate()
+        {
+            if (vestEnabled) vest.PlayGate();
+        }
+
         private void Feedback(float strength, float side, bool boost)
         {
             float duration = boost ? 0.19f : 0.14f + strength * 0.1f;
             TwoHandYoke.Pulse(leftHand, strength * (1f - 0.35f * Mathf.Max(0f, side)), duration);
             TwoHandYoke.Pulse(rightHand, strength * (1f + 0.35f * Mathf.Min(0f, side)), duration);
-            if (vestEnabled)
-                vest.Pulse(strength, side, boost);
+
         }
 
         private void ReadControls(out int throttle, out float steerVisual, out float throttleVisual)
@@ -256,7 +268,10 @@ namespace PolarRun
             if (action == CabinAction.Power)
                 chairStrength = chairStrength >= 0.75f ? 0.25f : Mathf.Min(0.75f, chairStrength + 0.25f);
             if (action == CabinAction.TestVest && vestEnabled)
-                vest.Pulse(0.22f, 0f, false);
+            {
+                console.VestPreview = vest.Preview(vestPreview);
+                vestPreview = (vestPreview + 1) % TactSuitLink.EffectCount;
+            }
             if (action == CabinAction.Exit)
             {
                 StopMotion();

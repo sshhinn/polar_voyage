@@ -34,3 +34,4 @@ Thumbs.db
 /WindowsPlayer/.godot/
 !/WindowsPlayer/PolarRun.csproj
 !/WindowsPlayer/PolarRun.sln
+/.vscode/
